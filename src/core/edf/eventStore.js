@@ -1,0 +1,210 @@
+/**
+ * 用户标注事件状态 + 自含快照撤销栈（EDF 线；模式对齐 src/core/nwb/labelStore.js）。
+ *
+ * 事件数据结构 { onsetS, label }：不绑通道，挂在全局时间轴上（EEG 没有逐通道
+ * 打标语义）；label ∈ EVENT_LABELS（artifact / spike / mark）。
+ *
+ * 行为对齐 labelStore / nir history 的快照栈（不可变快照 + 历史标注 + 上限 200 +
+ * 超限丢最旧），但**自含实现、不 import src/core 其他域**——src/core/edf/ 整目录
+ * 搬迁时不得拖别的域依赖（对齐 labelStore 头注释的边界规则）。快照是按 onsetS
+ * 升序的冻结数组（事件对象也冻结），订阅者整体换引用。
+ *
+ * 纯 JS 零依赖（不 import vue / worker），node --test 直接可测。
+ * 历史标注用结构化 { code }（eeg.act.* 的 i18n key，逐标签一个 key，让菜单文案
+ * 双语随语言切换即时重建；本模块不做翻译）。时间点用秒（浮点），与 EdfSession
+ * 的 onsetS 同一口径。
+ */
+
+/** 合法标签值（artifact=伪迹 / spike=棘波 / mark=标记；显示名在 UI 层 i18n） */
+export const EVENT_LABELS = Object.freeze(['artifact', 'spike', 'mark']);
+
+/** 插入类操作的历史标注 code（逐标签一个 key，UI 按 key 出双语） */
+const ADD_CODES = Object.freeze({
+  artifact: 'eeg.act.addArtifact',
+  spike: 'eeg.act.addSpike',
+  mark: 'eeg.act.addMark',
+});
+/** 删除类操作的历史标注 code */
+const REMOVE_CODES = Object.freeze({
+  artifact: 'eeg.act.removeArtifact',
+  spike: 'eeg.act.removeSpike',
+  mark: 'eeg.act.removeMark',
+});
+
+/** 默认删除容差（秒）：0 键删"光标附近"最近事件的窗口半径 */
+export const DEFAULT_REMOVE_TOLERANCE_S = 2;
+
+/**
+ * 建一个事件仓库。
+ * @param initialEvents 初始事件数组（换文件恢复用；一般传 []）
+ * @param opts.limit    历史栈上限（默认 200，超限丢最旧，与 labelStore 一致）
+ * @param opts.maxOnsetS 事件时间上界（= 文件时长；null = 不设上界）
+ */
+export function createEventStore(initialEvents = [], opts = {}) {
+  const { limit = 200, maxOnsetS = null } = opts;
+  let current = deepFreezeEvents(normalizeAndSort(initialEvents, maxOnsetS));
+  let past = []; // { events, label } 栈，栈顶 = 当前前一版
+  let future = []; // undo 之后可 redo 的版本
+  const listeners = new Set();
+
+  const emit = () => {
+    for (const fn of listeners) fn(current);
+  };
+  const commit = (next, historyLabel) => {
+    past.push({ events: current, label: historyLabel });
+    if (past.length > limit) past.shift();
+    future = [];
+    current = next;
+    emit();
+    return current;
+  };
+
+  const checkOnset = (onsetS) => {
+    const t = Number(onsetS);
+    if (!Number.isFinite(t) || t < 0) {
+      throw new RangeError(`事件时间必须是 >= 0 的有限数，实际 ${onsetS}`);
+    }
+    if (maxOnsetS !== null && t > maxOnsetS) {
+      throw new RangeError(`事件时间 ${t}s 超出文件时长 ${maxOnsetS}s`);
+    }
+    return t;
+  };
+  const checkLabel = (label) => {
+    if (!EVENT_LABELS.includes(label)) {
+      throw new Error(`未知事件标签：${String(label)}（可用：${EVENT_LABELS.join('/')}）`);
+    }
+    return label;
+  };
+
+  return {
+    /** 当前快照（冻结数组，按 onsetS 升序；只读） */
+    snapshot() {
+      return current;
+    },
+    /** 插入事件：按 onsetS 升序插入（同刻事件按插入序排在后面）；总是产生新版本 */
+    add(onsetS, label) {
+      const t = checkOnset(onsetS);
+      const lab = checkLabel(label);
+      const ev = Object.freeze({ onsetS: t, label: lab });
+      // 二分找插入位（第一个 onsetS > t 的位置：同刻保持先来在后，稳定）
+      let lo = 0;
+      let hi = current.length;
+      while (lo < hi) {
+        const m = (lo + hi) >> 1;
+        if (current[m].onsetS <= t) lo = m + 1;
+        else hi = m;
+      }
+      const next = current.slice();
+      next.splice(lo, 0, ev);
+      return commit(deepFreezeEvents(next), { code: ADD_CODES[lab], params: {} });
+    },
+    /**
+     * 删除离 onsetS 最近（含容差内）的一个用户事件；返回被删事件，容差外没有
+     * 可删事件时返回 null（不产生历史版本）。同刻并列取最早插入的那个。
+     */
+    removeNearest(onsetS, toleranceS = DEFAULT_REMOVE_TOLERANCE_S) {
+      const t = checkOnset(onsetS);
+      const tol = Number(toleranceS);
+      if (!Number.isFinite(tol) || tol < 0) {
+        throw new RangeError(`容差必须是 >= 0 的有限数，实际 ${toleranceS}`);
+      }
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < current.length; i += 1) {
+        const d = Math.abs(current[i].onsetS - t);
+        if (d > tol) continue;
+        // 距离并列时不替换：数组按 onsetS 升序遍历，先见者 = 同刻里插入最早的
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx < 0) return null;
+      const removed = current[bestIdx];
+      const next = current.slice();
+      next.splice(bestIdx, 1);
+      commit(deepFreezeEvents(next), { code: REMOVE_CODES[removed.label], params: {} });
+      return removed;
+    },
+    /** 事件总数 */
+    count() {
+      return current.length;
+    },
+    /** 按标签计数：{ artifact, spike, mark } */
+    counts() {
+      const c = { artifact: 0, spike: 0, mark: 0 };
+      for (const ev of current) {
+        if (ev.label in c) c[ev.label] += 1;
+      }
+      return c;
+    },
+    canUndo() {
+      return past.length > 0;
+    },
+    canRedo() {
+      return future.length > 0;
+    },
+    undo() {
+      if (past.length === 0) return null;
+      const entry = past.pop();
+      future.push({ events: current, label: entry.label });
+      current = entry.events;
+      emit();
+      return current;
+    },
+    redo() {
+      if (future.length === 0) return null;
+      const entry = future.pop();
+      past.push({ events: current, label: entry.label });
+      current = entry.events;
+      emit();
+      return current;
+    },
+    /** 最近一次提交的历史标注（菜单显示"撤销标注：xxx"用） */
+    lastLabel() {
+      return past.length > 0 ? past[past.length - 1].label : '';
+    },
+    /** 下一次 redo 会重做的操作标注 */
+    nextRedoLabel() {
+      return future.length > 0 ? future[future.length - 1].label : '';
+    },
+    /** 清空历史并重置为给定事件清单（换文件时事件与历史一并清空） */
+    reset(events = []) {
+      current = deepFreezeEvents(normalizeAndSort(events, maxOnsetS));
+      past = [];
+      future = [];
+      emit();
+      return current;
+    },
+    /** 订阅快照变化；返回退订函数 */
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
+
+/** 归一 + 升序排序（初始/reset 路径：非法项直接拒绝，不静默吞） */
+function normalizeAndSort(events, maxOnsetS) {
+  const checked = events.map((ev) => {
+    if (!ev || typeof ev !== 'object') {
+      throw new Error(`事件必须是 { onsetS, label } 对象，实际 ${String(ev)}`);
+    }
+    const t = Number(ev.onsetS);
+    if (!Number.isFinite(t) || t < 0 || (maxOnsetS !== null && t > maxOnsetS)) {
+      throw new RangeError(`事件时间非法：${String(ev.onsetS)}`);
+    }
+    if (!EVENT_LABELS.includes(ev.label)) {
+      throw new Error(`未知事件标签：${String(ev.label)}`);
+    }
+    return { onsetS: t, label: ev.label };
+  });
+  checked.sort((a, b) => a.onsetS - b.onsetS);
+  return checked;
+}
+
+/** 冻结事件数组与每个事件对象（对齐 labelStore 的"外部改不动历史"纪律） */
+function deepFreezeEvents(events) {
+  for (const ev of events) Object.freeze(ev);
+  return Object.freeze(events);
+}

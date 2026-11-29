@@ -3,6 +3,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { renameSync, writeFileSync } from 'node:fs';
 import { createH5wasmBackend } from '../src/core/nir/backend-h5wasm.js';
 import { NUMERIC_DTYPES, valuesEqual } from '../src/core/nir/index.js';
 
@@ -10,6 +11,18 @@ let backendPromise = null;
 export function getBackend() {
   if (!backendPromise) backendPromise = createH5wasmBackend();
   return backendPromise;
+}
+
+/**
+ * 原子写测试产物：先写同目录唯一临时名，再 rename 到最终名。
+ * 背景：node --test 并行子进程与 python 对数批共享 test/output/ 固定文件名；
+ * 直接 writeFileSync 时并发读者可能读到写了一半的文件（HDF5 对半截文件报
+ * open failed）。rename 在 POSIX 上原子，读者只会看到完整旧文件或完整新文件。
+ */
+export function writeOutputAtomic(filePath, bytes) {
+  const tmp = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  writeFileSync(tmp, bytes);
+  renameSync(tmp, filePath);
 }
 
 /** 文档深度比较，差异写入 diffs（带路径），不抛错 */

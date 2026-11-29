@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """剪枝+成组对数总跑批(npm test 的第三步)。
 
-前置:先跑 `node --test test/prune_group_e2e.test.mjs`,它用 JS 核心模块对
+前置:先跑 `node --test test/nirTransform.test.mjs`,它用 JS 核心模块对
 test/complex_nir_test_model.nir 与 test/all_types_model.nir 各做一次剪枝+成组并写出:
   test/output/pruned_grouped_complex.nir           (完整编辑)
   test/output/pruned_grouped_complex_negative.nir  (故意少裁一个下游节点)
@@ -60,7 +60,7 @@ def main():
     for name in EDITOR_FILES:
         p = os.path.join(OUT, name)
         if not os.path.exists(p):
-            failures.append(f'{name} missing (run `node --test test/prune_group_e2e.test.mjs` first)')
+            failures.append(f'{name} missing (run `node --test test/nirTransform.test.mjs` first)')
             continue
         rc = subprocess.run([sys.executable, '-c', f'import nir; nir.read({p!r}); print("official read ok: {name}")'],
                             capture_output=True, text=True)

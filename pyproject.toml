@@ -9,4 +9,6 @@ dependencies = [
     "nir==1.0.8",
     "numpy",
     "h5py",
+    "onnx>=1.23.2",
+    "pyedflib>=0.1.42",
 ]

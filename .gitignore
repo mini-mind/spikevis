@@ -38,3 +38,6 @@ test/output/
 
 # 本地数据与生成脚本（不入库）
 data/
+
+# 复杂对拍模型由测试链前置生成（create_complex_nir.py，sha256 自校验），不入库
+test/complex_nir_test_model.nir

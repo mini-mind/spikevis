@@ -1,7 +1,7 @@
 /**
  * 旧版 JSON 模型的查看支持（只看不导出）。
  *
- * 历史上本应用支持把 JSON 文件画出来（如 test/complex_nir_test_model_json.json）。
+ * 历史上本应用支持把 JSON 文件画出来（该演示 JSON 已随仓库清理移除）。
  * 核心模块只管官方 HDF5 格式；这里把 JSON 直接转成视图模型，不进文档模型。
  */
 

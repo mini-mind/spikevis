@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""进子图编辑的官方参考(对照 test/subgraph_edit.test.mjs):
+"""进子图编辑的官方参考(对照 test/nirEdit.test.mjs):
 用官方 nir 库做与 JS 侧完全相同的"成组 -> 进子图内部编辑"操作,写出:
 
 - test/output/reference_subgraph_edited.nir
@@ -13,8 +13,9 @@
     第二层 linear.weight 整体 x2,第一层 li 改名 li_gate。
 
 与官方写路径的两处刻意差别(仅测试参考文件,不涉及官方库行为):
-1. nir.write 会把 /version 写成本包版本号,complex 原文件是 1.0.6——写出后用
-   h5py 改回(嵌套合成模型两边都是 1.0.8,不用改);
+1. nir.write 会把 /version 写成本包版本号,JS 侧无损保留锚点文件的版本
+   (2026-11-29 换新锚点后 complex 同为 1.0.8)——写出后仍用 h5py 回填(幂等,
+   嵌套合成模型同为 1.0.8,不用改);
 2. 子图内部结构按 JS 侧成组/编辑的确定性行为搭(端口名 input/output、
    内部边顺序),与 reference_prune_group.py 的约定一致。
 
@@ -74,7 +75,7 @@ def subgraph_edit_complex():
     nir.write(path, g2)
     with h5py.File(path, 'r+') as f:
         del f['version']
-        f.create_dataset('version', data='1.0.6')
+        f.create_dataset('version', data='1.0.8')
     check = nir.read(path)  # 自检:官方默认读回必须成功
     print('reference written:', path)
     print('  outer nodes:', sorted(check.nodes))

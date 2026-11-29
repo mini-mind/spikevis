@@ -2,37 +2,48 @@
   <!-- el-config-provider:Element Plus 内置文案的 locale 跟随界面语言切换 -->
   <el-config-provider :locale="elLocale">
     <div id="app">
-      <!-- 功能菜单（两种模式共用，按 mode 出条目） -->
-      <FunctionMenu
-        :mode="mode"
+      <!-- 顶栏（Q2）：左区 = 汉堡菜单（FunctionMenu，恰四条）+ 品牌按钮（回主页）；
+           右区 = route 工具区（ROUTE_TOOLBARS 查表）+ 打开/语言/文档（常驻）。
+           undo/redo 不进顶栏：三线撤销重做走全局快捷键（keydown 按 route 分派）。 -->
+      <AppTopBar
+        :route="route"
         :has-doc="!!doc"
-        :has-data-file="!!dataLabelState.hasFile"
-        :can-undo="mode === 'data' ? dataLabelState.canUndo : canUndo"
-        :can-redo="mode === 'data' ? dataLabelState.canRedo : canRedo"
-        :undo-label="mode === 'data' ? dataLabelState.undoLabel : undoLabel"
-        :redo-label="mode === 'data' ? dataLabelState.redoLabel : redoLabel"
+        :has-data-file="!!currentLabelState.hasFile"
         :connect-mode="connectMode"
         @open-file="openFileAuto"
-        @show-about="showAbout"
+        @switch-route="route = $event"
+        @show-docs="showDocs"
+        @new-node="newNodeDialogVisible = true"
+        @toggle-connect="toggleConnectMode"
         @export-nir="handleExport"
         @export-json="handleExportJson"
-        @new-node="newNodeDialogVisible = true"
-        @undo="undo"
-        @redo="redo"
-        @toggle-connect="toggleConnectMode"
-        @to-data="mode = 'data'"
-        @to-editor="mode = 'editor'"
         @export-data="handleExportData"
-        @show-help="showHelp"
       />
 
-      <!-- 数据打标视图（mode='data'；KeepAlive 保活，切回编辑器不丢会话；
-           request-open：空态"打开文件…"按钮选中的原始 File 交 App 统一路由） -->
+      <!-- 主内容区：顶栏 fixed 不占文档流，内容整体让位（top: 48px）——
+           数据页壳（absolute inset:0）与编辑器树都以本容器为定位父级，不被顶栏遮挡 -->
+      <div class="app-main">
+      <!-- 数据线页壳（route -> 组件走 App.vue 的 ROUTE_CONFIGS 映射表；KeepAlive 保活，
+           切走不丢会话；request-open：空态"打开文件…"按钮选中的原始 File 交 App 统一路由；
+           其余监听按各线配置的 viewListeners 挂载）。
+           :key="route" 必须显式给：动态组件挂在 v-if 分支上时编译器会自动塞 key:0，
+           所有线的 vnode 都拿到同一个 key，KeepAlive 缓存键撞车（cache key 回退组件
+           对象的前提是 vnode.key == null），切换时命中别线缓存 → activate 内跨类型
+           patch → "parentComponent.ctx.deactivate is not a function"。显式按 route
+           取键后每线一个缓存槽。 -->
       <KeepAlive>
-        <DataView v-if="mode === 'data'" ref="dataViewRef" @label-state="handleDataLabelState" @request-open="openFileAuto" />
+        <component
+          :is="activeView.component"
+          v-if="activeView"
+          :key="route"
+          ref="activeViewRef"
+          v-on="activeView.listeners"
+          @request-open="openFileAuto"
+        />
       </KeepAlive>
 
-      <!-- 编辑器树（mode='editor'）：B5 双树保活收尾（B2 偏离 1）。
+      <!-- 编辑器树（route='editor'；配置表里 view 为空的线显示这段内嵌树——编辑器
+           刻意不抽页壳组件，原因见下）：B5 双树保活收尾（B2 偏离 1）。
            原先 v-if 每次互切都卸载重建整棵编辑器树；改为 v-show 常驻保活后，
            画布视口（缩放/平移）与组件内部状态在切模式期间原地保留，文档状态
            （doc/viewData/validation 等）本就在 App 层 refs，切换天然不丢。
@@ -41,7 +52,7 @@
            再挂 KeepAlive 需要穿几十个 props/事件，风险远大于收益；v-show 同样
            不卸载组件（DOM 常驻、仅 display 切换），保活语义等价。两棵树同时常驻
            DOM 的内存代价与 KeepAlive 缓存方案相同。 -->
-      <div v-show="mode === 'editor'" class="editor-tree">
+      <div v-show="!activeView" class="editor-tree">
       <!-- 顶部浮层:状态条 / 校验问题清单 / 子图面包屑统一收进一个居中限宽容器,
            内部按行排列,任何窗口宽度下都互不重叠、不被左上角菜单按钮压住 -->
       <div class="top-overlay">
@@ -54,6 +65,8 @@
             {{ validationText }}
           </span>
           <span>{{ statusCounts }}</span>
+          <!-- 来源标注（P4 ONNX 导入轮）：文档由 ONNX 模型转换而来时显示 -->
+          <span v-if="sourceOnnx" class="status-source">{{ t('status.onnxSource') }}</span>
           <span class="status-hint">{{ t('status.hint') }}</span>
         </div>
 
@@ -118,86 +131,159 @@
         @confirm="onPruneConfirm"
       />
 
-      <!-- 关于对话框 -->
-      <AboutDialog
-        :visible="aboutDialogVisible"
-        @close="aboutDialogVisible = false"
+      <!-- ONNX 导入对话框（P4 交付物 B）：选项 + 支持范围 + 转换失败内联展示；
+           确认后 convertOnnxToNir -> handleFileDrop 进编辑器管线（与 .nir 同路径） -->
+      <OnnxImportDialog
+        :visible="onnxDialogVisible"
+        :file-name="onnxPending ? onnxPending.fileName : ''"
+        :error="onnxError"
+        @close="onOnnxDialogClose"
+        @confirm="onOnnxImportConfirm"
       />
+
+      <!-- 关于对话框已并入 DocsDialog 的"关于与许可"标签（Q2，原 editor-tree 内挂载的
+           AboutDialog 随组件删除而消失——v-show 隐藏浮层的预存 bug 一并消灭） -->
+      </div>
       </div>
 
-      <!-- 帮助对话框（两种模式都可用；放 editor-tree 外面，数据模式下不被 v-show 隐藏；
-           按 mode 显示对应模式段 + 通用段） -->
-      <HelpDialog
-        :visible="helpDialogVisible"
-        :mode="mode"
-        @close="helpDialogVisible = false"
+      <!-- 文档弹窗（Q2）：六标签（快速上手 / EEG / NWB / NIR 编辑器 / ONNX 导入 / 关于与许可）；
+           挂 App.vue 顶层（editor-tree 外），打开时默认激活 App 按当前 route 算好的标签 -->
+      <DocsDialog
+        :visible="docsVisible"
+        :default-tab="docsDefaultTab"
+        @close="docsVisible = false"
       />
     </div>
   </el-config-provider>
 </template>
 
 <script>
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import enLocale from 'element-plus/es/locale/lang/en'
 import NetworkCanvas from './components/NetworkCanvas.vue'
 import ModelSidebar from './components/ModelSidebar.vue'
-import FunctionMenu from './components/FunctionMenu.vue'
-import AboutDialog from './components/AboutDialog.vue'
-import HelpDialog from './components/HelpDialog.vue'
+import AppTopBar from './components/AppTopBar.vue'
+import DocsDialog from './components/DocsDialog.vue'
 import NewNodeDialog from './components/NewNodeDialog.vue'
 import PruneDialog from './components/PruneDialog.vue'
+import OnnxImportDialog from './components/OnnxImportDialog.vue'
 import SubgraphBar from './components/SubgraphBar.vue'
-import DataView from './components/data/DataView.vue'
+import NwbView from './components/nwb/NwbView.vue'
+import EegView from './components/eeg/EegView.vue'
+import HomeView from './components/home/HomeView.vue'
 import { createHistory, suggestGroupName, suggestNodeName, graphAt } from './core/nir/index.js'
 import { applyEditAction } from './io/editorActions.js'
-import { exportNirDocument, exportViewJson, buildViewDataAt, clampViewPath, openNirFile } from './io/nirIO.js'
+import { exportNirDocument, exportViewJson, buildViewDataAt, clampViewPath, openNirFile, computeTypes, buildViewData } from './io/nirIO.js'
 import { loadJsonModel } from './io/jsonLoader.js'
-import { ROUTE_DATA, ROUTE_SNIFF, resolveTarget } from './io/fileRouter.js'
-import { sniffFileHdf5 } from './nwb/sniff.js'
+import { onnxErrorLines } from './io/onnxImport.js'
+import { parseOnnxModel, convertOnnxToNir } from './core/onnx/index.js'
+import { ROUTE_HOME, ROUTE_EDITOR, ROUTE_NWB, ROUTE_EDF, ROUTE_SNIFF, resolveTarget } from './io/fileRouter.js'
+import { sniffFileHdf5 } from './core/nwb/sniff.js'
 import { validateDocument, changedNodeNames, changedNamesAt } from './core/nir/validate.js'
 import { t, tv, tvError, tLabel, locale } from './i18n/index.js'
+
+// NWB 数据线的全局键位表（design-UX §2.5/§2.6）：1/2/3 打标、0 清除、N/n 下一个未打标。
+// 键 -> 页壳方法调用；页壳实例由 nwbKeydown 的 route 分派传入（表本身无状态，模块级常量）。
+const NWB_KEYMAP = {
+  1: (dv) => dv.applyLabel('good'),
+  2: (dv) => dv.applyLabel('mua'),
+  3: (dv) => dv.applyLabel('noise'),
+  0: (dv) => dv.clearSelectedLabels(),
+  n: (dv) => dv.gotoNextUnlabeled(),
+  N: (dv) => dv.gotoNextUnlabeled(),
+}
+
+// EDF 数据线的全局键位表（P4 任务书）：1/2/3 在光标处插入事件、0 删光标附近最近事件。
+// 键 -> 页壳方法调用；页壳实例由 edfKeydown 的 route 分派传入（表本身无状态，模块级常量）。
+const EDF_KEYMAP = {
+  1: (dv) => dv.insertEvent('artifact'),
+  2: (dv) => dv.insertEvent('spike'),
+  3: (dv) => dv.insertEvent('mark'),
+  0: (dv) => dv.removeNearestEvent(),
+}
 
 export default {
   name: 'App',
   components: {
     NetworkCanvas,
     ModelSidebar,
-    FunctionMenu,
-    AboutDialog,
-    HelpDialog,
+    AppTopBar,
+    DocsDialog,
     NewNodeDialog,
     PruneDialog,
+    OnnxImportDialog,
     SubgraphBar,
-    DataView
+    NwbView,
+    EegView,
+    HomeView
   },
   setup() {
     const networkCanvasRef = ref(null)
 
-    // ---- 顶层模式（design-UX §1.4：'editor' | 'data' 双模式互切，不引路由）----
-    // 完整的菜单/i18n/主题整合在 B5；B2 只做能切换、能打开文件的最小壳。
-    const mode = ref('editor')
-    const dataViewRef = ref(null)
-    // 数据打标视图的撤销/重做入口状态（DataView 的 labelStore 经 label-state 事件上报；
-    // 编辑器的 canUndo/undoLabel 来自它自己的 history，菜单 props 按 mode 切换数据源）
-    const dataLabelState = ref({ canUndo: false, canRedo: false, undoLabel: '', redoLabel: '' })
-    const handleDataLabelState = (state) => {
-      dataLabelState.value = state
+    // ---- 顶层 route（design-UX §1.4 双模式互切、不引路由；route 泛化轮改名）----
+    // 取值 = fileRouter.js 的 route 常量：'home'（主页，Q3 起冷启动落这里）|
+    // 'editor'（NIR 编辑器）| 'nwb'（NWB 数据打标）| 'edf'（EEG 波形）；
+    // 每线的页壳/历史/快捷键/装载差异全部收在下方 ROUTE_CONFIGS。
+    const route = ref(ROUTE_HOME)
+    // 当前数据线页壳实例（route 泛化轮由 dataViewRef 改名：哪条线在前景就是哪条线的
+    // 页壳；openFile / exportLabels 等统一入口方法经此转发，见下方 ROUTE_CONFIGS 注释）
+    const activeViewRef = ref(null)
+    // 数据线 label-state 分槽（P5 UX 债修复）：每条数据线一个槽（route -> 状态）。
+    // 两条线共用一个槽时，切视图瞬间菜单读数会短暂显示别线的撤销状态；分槽后
+    // 菜单按当前 route 只读本线槽，页壳又在 onActivated 时重发一次当前状态
+    // （NwbView/EegView），切回视图读数立即正确。
+    const EMPTY_LABEL_STATE = { canUndo: false, canRedo: false, undoLabel: '', redoLabel: '', hasFile: false }
+    const dataLabelStates = reactive({
+      [ROUTE_NWB]: { ...EMPTY_LABEL_STATE },
+      [ROUTE_EDF]: { ...EMPTY_LABEL_STATE },
+    })
+    const makeLabelStateHandler = (r) => (state) => {
+      dataLabelStates[r] = { ...EMPTY_LABEL_STATE, ...state }
     }
-    // 菜单"导出打标结果"：交给数据视图（确认框、组装、下载都在 DataView.exportLabels）
+    const handleNwbLabelState = makeLabelStateHandler(ROUTE_NWB)
+    const handleEegLabelState = makeLabelStateHandler(ROUTE_EDF)
+    // 菜单"导出打标结果 / 导出标注"可用态读当前 route 的槽（编辑器线不消费该 prop）
+    const currentLabelState = computed(() => dataLabelStates[route.value] || EMPTY_LABEL_STATE)
+    // 菜单"导出打标结果 / 导出标注"：交给当前数据线页壳（确认框、组装、下载都在页壳内）。
+    // 能力探测分派（不按 route 硬编码分支）：NwbView.exportLabels（phy zip）与
+    // EegView.exportEvents（标注 TSV）二选一，谁在前景谁接住。
     const handleExportData = () => {
-      if (dataViewRef.value && typeof dataViewRef.value.exportLabels === 'function') {
-        dataViewRef.value.exportLabels()
+      const dv = activeViewRef.value
+      if (!dv) return
+      if (typeof dv.exportLabels === 'function') {
+        dv.exportLabels()
+      } else if (typeof dv.exportEvents === 'function') {
+        dv.exportEvents()
       }
     }
 
-    const aboutDialogVisible = ref(false)
-    // 帮助弹窗（品牌统一轮新增）：两种模式共用一个弹窗，内容按当前 mode 分段
-    const helpDialogVisible = ref(false)
+    // 文档弹窗（Q2，替代原帮助/关于两个弹窗）：docsVisible 控制开关，
+    // docsDefaultTab 记打开时默认激活的标签（按当时的 route 从映射表算，editor->NIR、
+    // nwb->NWB、edf->EEG、home->快速上手）
+    const DOCS_TAB_BY_ROUTE = {
+      [ROUTE_EDITOR]: 'nir',
+      [ROUTE_NWB]: 'nwb',
+      [ROUTE_EDF]: 'eeg',
+      [ROUTE_HOME]: 'quick',
+    }
+    const docsVisible = ref(false)
+    const docsDefaultTab = ref('quick')
+    const showDocs = () => {
+      docsDefaultTab.value = DOCS_TAB_BY_ROUTE[route.value] || 'quick'
+      docsVisible.value = true
+    }
     const newNodeDialogVisible = ref(false)
     // 通道剪枝对话框:{ visible, name }
     const pruneDialog = ref({ visible: false, name: '' })
+    // ONNX 导入（P4 交付物 B）：pending = { graph, fileName }（parseOnnxModel 成功后挂起，
+    // 用户在对话框确认才转换）；error = 转换失败对象（对话框内联展示）；sourceOnnx =
+    // 编辑器状态条"由 ONNX 转换"来源标注
+    const onnxPending = ref(null)
+    const onnxDialogVisible = ref(false)
+    const onnxError = ref(null)
+    const sourceOnnx = ref(false)
     // doc:核心文档模型(不可变);originalDoc:最近一次载入的文件,用来算"是否已修改"
     const doc = ref(null)
     const originalDoc = ref(null)
@@ -416,12 +502,10 @@ export default {
       }
     }
 
-    // 撤销/重做按 mode 分派：数据模式走打标历史（labelStore），编辑器走文档历史
-    const undo = () => {
-      if (mode.value === 'data') {
-        if (dataViewRef.value) dataViewRef.value.undoLabelAction()
-        return
-      }
+    // ---- 各 route 的撤销/重做适配（route 泛化轮：每线差异收进 ROUTE_CONFIGS 的
+    //      history 条目，undo/redo 本体只做查表分派）----
+    // 编辑器线：文档历史（无可撤销时提示；撤销后按历史回放视图）
+    const undoDoc = () => {
       const prev = history.undo()
       if (!prev) {
         ElMessage.info(t('msg.noUndo'))
@@ -430,12 +514,7 @@ export default {
       refreshView(history.current)
       ElMessage.success(t('msg.undone', { label: tLabel(history.nextRedoLabel()) }))
     }
-
-    const redo = () => {
-      if (mode.value === 'data') {
-        if (dataViewRef.value) dataViewRef.value.redoLabelAction()
-        return
-      }
+    const redoDoc = () => {
       const next = history.redo()
       if (!next) {
         ElMessage.info(t('msg.noRedo'))
@@ -443,6 +522,20 @@ export default {
       }
       refreshView(history.current)
       ElMessage.success(t('msg.redone', { label: tLabel(history.lastLabel()) }))
+    }
+    // NWB 线：打标历史（labelStore），动作转交页壳暴露的 undoLabelAction/redoLabelAction
+    const undoNwbView = () => {
+      if (activeViewRef.value) activeViewRef.value.undoLabelAction()
+    }
+    const redoNwbView = () => {
+      if (activeViewRef.value) activeViewRef.value.redoLabelAction()
+    }
+    // EDF 线：标注历史（eventStore），动作转交页壳暴露的 undoEventAction/redoEventAction
+    const undoEegView = () => {
+      if (activeViewRef.value) activeViewRef.value.undoEventAction()
+    }
+    const redoEegView = () => {
+      if (activeViewRef.value) activeViewRef.value.redoEventAction()
     }
 
     // 批量删除当前层选中的节点:走 dispatch 的预警确认流程(一次确认、一条历史)
@@ -452,47 +545,10 @@ export default {
       await dispatch({ kind: 'removeNodes', path: [...viewPath.value], names })
     }
 
-    // 全局快捷键:输入框聚焦时不触发;按 mode 分派（design-UX §4.1 键盘冲突对策）
-    // 数据打标模式：1/2/3 打标、0 清除、N 下一个未打标、Ctrl+Z/Ctrl+Shift+Z 撤销重做
-    // （design-UX §2.5/§2.6；编辑器的 Delete/连线逻辑在数据模式不挂）
-    const DATA_MODE_KEYS = {
-      1: (dv) => dv.applyLabel('good'),
-      2: (dv) => dv.applyLabel('mua'),
-      3: (dv) => dv.applyLabel('noise'),
-      0: (dv) => dv.clearSelectedLabels(),
-      n: (dv) => dv.gotoNextUnlabeled(),
-      N: (dv) => dv.gotoNextUnlabeled(),
-    }
-    const handleKeydown = (event) => {
-      const el = document.activeElement
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
-        return
-      }
-      if (mode.value === 'data') {
-        const dv = dataViewRef.value
-        if (!dv) return
-        if (event.ctrlKey || event.metaKey) {
-          if (event.key.toLowerCase() === 'z') {
-            event.preventDefault()
-            if (event.shiftKey) {
-              dv.redoLabelAction()
-            } else {
-              dv.undoLabelAction()
-            }
-          }
-          return // 其余组合键不抢
-        }
-        if (event.altKey || event.repeat) return
-        const act = DATA_MODE_KEYS[event.key]
-        if (act) {
-          event.preventDefault()
-          act(dv)
-        }
-        return
-      }
-      if (mode.value !== 'editor') {
-        return
-      }
+    // ---- 各 route 的全局快捷键适配（design-UX §4.1 键盘冲突对策；route 泛化轮：
+    //      每线一个 keydown(event) 适配收进 ROUTE_CONFIGS，handleKeydown 只做公共守卫 + 查表）----
+    // 编辑器线：Delete/Backspace 删除选中、Ctrl+Z/Ctrl+Shift+Z 撤销重做
+    const editorKeydown = (event) => {
       if (event.key === 'Delete' || event.key === 'Backspace') {
         if (selectedIds.value.length > 0 && doc.value) {
           event.preventDefault()
@@ -509,6 +565,60 @@ export default {
       } else {
         undo()
       }
+    }
+    // NWB 线：1/2/3 打标、0 清除、N 下一个未打标、Ctrl+Z/Ctrl+Shift+Z 撤销重做
+    // （design-UX §2.5/§2.6；编辑器的 Delete/连线逻辑在 nwb route 下不挂）
+    const nwbKeydown = (event) => {
+      const dv = activeViewRef.value
+      if (!dv) return
+      if (event.ctrlKey || event.metaKey) {
+        if (event.key.toLowerCase() === 'z') {
+          event.preventDefault()
+          if (event.shiftKey) {
+            dv.redoLabelAction()
+          } else {
+            dv.undoLabelAction()
+          }
+        }
+        return // 其余组合键不抢
+      }
+      if (event.altKey || event.repeat) return
+      const act = NWB_KEYMAP[event.key]
+      if (act) {
+        event.preventDefault()
+        act(dv)
+      }
+    }
+    // EDF 线：1/2/3 光标处插入事件、0 删光标附近最近事件、Ctrl+Z/Ctrl+Shift+Z 撤销重做
+    // （P4 任务书；EEG 没有逐通道打标语义，NWB 的 N 键在此线不存在）
+    const edfKeydown = (event) => {
+      const dv = activeViewRef.value
+      if (!dv) return
+      if (event.ctrlKey || event.metaKey) {
+        if (event.key.toLowerCase() === 'z') {
+          event.preventDefault()
+          if (event.shiftKey) {
+            dv.redoEventAction()
+          } else {
+            dv.undoEventAction()
+          }
+        }
+        return // 其余组合键不抢
+      }
+      if (event.altKey || event.repeat) return
+      const act = EDF_KEYMAP[event.key]
+      if (act) {
+        event.preventDefault()
+        act(dv)
+      }
+    }
+    const handleKeydown = (event) => {
+      const el = document.activeElement
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
+        return
+      }
+      const keydown = routeConfig.value && routeConfig.value.keydown
+      if (keydown) keydown(event)
     }
     onMounted(() => {
       window.addEventListener('keydown', handleKeydown)
@@ -659,7 +769,7 @@ export default {
     }
 
     // 编辑器侧载入的落地(原来由菜单/画布解析后 emit fileDrop 走这里;
-    // 自动识别轮起改为 openFileAuto 的 editor 分支直接调用,行为不变)
+    // 自动识别轮起改为 openEditorFile 装载成功后直接调用,行为不变)
     const handleFileDrop = ({ file, data }) => {
       if (!data || !data.view) {
         ElMessage.error(t('msg.emptyParse'))
@@ -682,12 +792,191 @@ export default {
       ElMessage.success(t('msg.loaded', { name: fileName.value, nodes: s.nodeCount, edges: s.edgeCount, note: typeNote }))
     }
 
-    // ---- 统一打开入口（自动识别轮）：任意入口（菜单"打开文件…"、编辑器/数据
-    // 视图的空态按钮、拖进任一视图）选中的原始 File 都到这里：先按类型路由决定
-    // 目标 mode，切过去，再走该模式现有的加载路径（不重写加载器）。
-    // 路由规则是纯函数（src/io/fileRouter.js）：.nwb->data；.nir/.json->editor；
-    // .h5/.hdf5/未知扩展名先内容嗅探（src/nwb/sniff.js，worker 里 h5wasm 查
-    // /units 或 /general 组），带 NWB 结构走 data，否则按 NIR 试 editor。
+    // ---- 各 route 的文件装载适配（route 泛化轮：每线的装载路径收进 ROUTE_CONFIGS
+    //      的 openFile 条目，openFileAuto 只做路由裁决 + 查表分派，不重写加载器）----
+    // 编辑器线：.json 走旧版只读查看，.onnx 走导入对话框（parse -> 选项 -> convert），
+    // 其余（.nir 与嗅探判来的）按 NIR 读入
+    const openEditorFile = async (file, { bySniff } = {}) => {
+      route.value = ROUTE_EDITOR
+      if (file.name.toLowerCase().endsWith('.onnx') && !bySniff) {
+        return openOnnxFile(file)
+      }
+      sourceOnnx.value = false // 载入 .nir/.json：清除"由 ONNX 转换"来源标注
+      try {
+        const lower = file.name.toLowerCase()
+        const data = lower.endsWith('.json') && !bySniff
+          ? loadJsonModel(await file.text(), file.name)
+          : await openNirFile(file)
+        handleFileDrop({ file, data })
+      } catch (error) {
+        console.error('文件解析失败:', error)
+        // 扩展名点明是 .nir/.json 的沿用原有"解析失败"文案；嗅探路由来的
+        // （NWB 试过不行/不是 HDF5，NIR 也读不开）报"无法识别的文件类型"
+        ElMessage.error(bySniff ? t('msg.unrecognizedFile') : (error.message || t('msg.parseFailed')))
+      }
+    }
+
+    // ---- ONNX 导入（P4 交付物 B）：parse -> 对话框 -> convert -> 编辑器管线 ----
+    // 解析阶段失败（not-onnx/bad-proto 等）弹结构化错误框；转换阶段失败
+    // （unsupported-ops 等）留在对话框内联展示，用户可改选项重试或取消（取消不载入）。
+    const openOnnxFile = async (file) => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const { graph } = parseOnnxModel(bytes)
+        onnxPending.value = { graph, fileName: file.name }
+        onnxError.value = null
+        onnxDialogVisible.value = true
+      } catch (e) {
+        console.error('ONNX 解析失败:', e)
+        const { title, lines } = onnxErrorLines(e)
+        ElMessageBox.alert(lines.join('；'), title, { type: 'error', confirmButtonText: t('common.ok') })
+      }
+    }
+    const onOnnxImportConfirm = async (opts) => {
+      const pending = onnxPending.value
+      if (!pending) return
+      try {
+        const doc = convertOnnxToNir(pending.graph, opts)
+        const { types, ok, error } = computeTypes(doc)
+        const view = buildViewData(doc, types)
+        onnxError.value = null
+        onnxDialogVisible.value = false
+        // 进编辑器既有管线（与 .nir 同路径）：handleFileDrop 负责装载 + 成功提示
+        handleFileDrop({ file: null, data: { doc, view, types, typeCheckOk: ok, typeCheckError: error, fileName: pending.fileName } })
+        sourceOnnx.value = true // 状态条标注来源
+      } catch (e) {
+        console.error('ONNX 转换失败:', e)
+        onnxError.value = e instanceof Error ? e : new Error(String(e)) // 对话框内联展示，保持打开
+      }
+    }
+    const onOnnxDialogClose = () => {
+      // 取消 = 不载入：清挂起的图与错误展示
+      onnxDialogVisible.value = false
+      onnxPending.value = null
+      onnxError.value = null
+    }
+    // NWB 线：先切 route（KeepAlive 里挂载页壳要等一拍才有 ref），再交页壳 openFile
+    // （守卫/打点/报错都在 NwbView.openFile 既有路径）
+    const openNwbFile = async (file) => {
+      route.value = ROUTE_NWB
+      await nextTick()
+      const dv = activeViewRef.value
+      if (!dv || typeof dv.openFile !== 'function') {
+        ElMessage.error(t('msg.parseFailed'))
+        return
+      }
+      await dv.openFile(file)
+    }
+    // EDF 线：同款两步（切 route -> 页壳 openFile；守卫/打点/报错都在 EegView.openFile）
+    const openEdfFile = async (file) => {
+      route.value = ROUTE_EDF
+      await nextTick()
+      const dv = activeViewRef.value
+      if (!dv || typeof dv.openFile !== 'function') {
+        ElMessage.error(t('msg.parseFailed'))
+        return
+      }
+      await dv.openFile(file)
+    }
+
+    // ---- route -> 配置 映射表（route 泛化轮核心）----
+    // 新增一条数据线只动三处：
+    //   1) src/io/fileRouter.js 的 EXTENSION_ROUTES 加一行（嗅探类格式在 routeBySniff 加判定）；
+    //   2) 新页壳组件（src/components/<线名>/；页壳统一契约：openFile(file) 打开本线
+    //      文件、exportLabels() 导出；撤销/重做动作由下面各线 history 适配闭包指定）；
+    //   3) 本表加一个条目，AppTopBar 的 ROUTE_TOOLBARS 与 DocsDialog 各加一个条目组。
+    // 不新增任何硬编码 route 分支。editor 线刻意不抽页壳组件（App.vue 模板内嵌片段，
+    // 见模板 B5 注释），view 为空；undo/redo/快捷键/文件装载的每线差异全部收在本表。
+    // home 线（Q3）：只有页壳（HomeView），无历史/快捷键/装载——主页不接文件、不参与路由。
+    const ROUTE_CONFIGS = {
+      [ROUTE_HOME]: {
+        view: HomeView,
+        viewListeners: {},
+        history: null,
+        keydown: null,
+        openFile: null,
+      },
+      [ROUTE_EDITOR]: {
+        view: null,
+        viewListeners: {},
+        // 历史适配：编辑器线读 App 层文档历史（undo/redo 带"无可撤销"提示与视图回放）
+        history: {
+          undo: undoDoc,
+          redo: redoDoc,
+          state: () => ({
+            canUndo: canUndo.value,
+            canRedo: canRedo.value,
+            undoLabel: undoLabel.value,
+            redoLabel: redoLabel.value,
+          }),
+        },
+        keydown: editorKeydown,
+        openFile: openEditorFile,
+      },
+      [ROUTE_NWB]: {
+        view: NwbView,
+        // 页壳事件：label-state 上报打标撤销/重做/有无文件状态（写 NWB 线自己的槽）
+        viewListeners: { 'label-state': handleNwbLabelState },
+        // 历史适配：NWB 线读本线槽里的打标历史（labelStore），动作转交页壳方法
+        history: {
+          undo: undoNwbView,
+          redo: redoNwbView,
+          state: () => ({
+            canUndo: dataLabelStates[ROUTE_NWB].canUndo,
+            canRedo: dataLabelStates[ROUTE_NWB].canRedo,
+            undoLabel: dataLabelStates[ROUTE_NWB].undoLabel,
+            redoLabel: dataLabelStates[ROUTE_NWB].redoLabel,
+          }),
+        },
+        keydown: nwbKeydown,
+        openFile: openNwbFile,
+      },
+      // EDF 线（P4）：页壳事件与历史适配与 NWB 线同构（EegView 上报同一 label-state
+      // 形状，写入 EDF 线自己的槽；读数来自 eventStore），键位表 EDF_KEYMAP、装载走 openEdfFile
+      [ROUTE_EDF]: {
+        view: EegView,
+        viewListeners: { 'label-state': handleEegLabelState },
+        history: {
+          undo: undoEegView,
+          redo: redoEegView,
+          state: () => ({
+            canUndo: dataLabelStates[ROUTE_EDF].canUndo,
+            canRedo: dataLabelStates[ROUTE_EDF].canRedo,
+            undoLabel: dataLabelStates[ROUTE_EDF].undoLabel,
+            redoLabel: dataLabelStates[ROUTE_EDF].redoLabel,
+          }),
+        },
+        keydown: edfKeydown,
+        openFile: openEdfFile,
+      },
+    }
+    // 当前 route 的配置行（配置表没有的 route = 该线尚未接入，所有分派点不做动作）
+    const routeConfig = computed(() => ROUTE_CONFIGS[route.value] || null)
+    // 前景数据线页壳（view 非空的配置；编辑器线为 null -> 模板显示内嵌编辑器树）
+    const activeView = computed(() => {
+      const cfg = routeConfig.value
+      if (!cfg || !cfg.view) return null
+      return { component: cfg.view, listeners: cfg.viewListeners || {} }
+    })
+    // 撤销/重做：查表分派（每线实现见 ROUTE_CONFIGS.*.history；home 线没有 history，
+    // 守卫为空不动——菜单入口删除后 undo/redo 只由快捷键触发，快捷键分派本身已按
+    // route 查 keydown，这里再兜一层）
+    const undo = () => {
+      const cfg = routeConfig.value
+      if (cfg && cfg.history) cfg.history.undo()
+    }
+    const redo = () => {
+      const cfg = routeConfig.value
+      if (cfg && cfg.history) cfg.history.redo()
+    }
+
+    // ---- 统一打开入口（自动识别轮；route 泛化轮：装载按 ROUTE_CONFIGS 查表）----
+    // 任意入口（菜单"打开文件…"、编辑器/数据视图的空态按钮、拖进任一视图）选中的
+    // 原始 File 都到这里：先按类型路由决定目标 route，再查配置表走该线的装载路径
+    // （每线实现见 ROUTE_CONFIGS.*.openFile）。路由规则是纯函数（src/io/fileRouter.js）：
+    // .nwb->nwb；.nir/.json->editor；.edf/.bdf/.rec->edf；.h5/.hdf5/未知扩展名先内容
+    // 嗅探（src/core/nwb/sniff.js，worker 里 h5wasm 查 /units 或 /general 组），
+    // 带 NWB 结构走 nwb，否则按 NIR 试 editor。
     const routingFile = ref(false) // 路由+加载防重入（连点/连拖只处理第一个）
     const openFileAuto = async (file) => {
       if (!file || routingFile.value) return
@@ -698,32 +987,13 @@ export default {
           const sniff = await sniffFileHdf5(file)
           ;({ target, bySniff } = resolveTarget(file.name, sniff))
         }
-        if (target === ROUTE_DATA) {
-          // 数据打标视图：先切 mode，再交 DataView.openFile（守卫/打点/报错都在既有路径）
-          mode.value = 'data'
-          await nextTick() // KeepAlive 里 v-if 的 DataView 要等一拍才有 ref
-          const dv = dataViewRef.value
-          if (!dv || typeof dv.openFile !== 'function') {
-            ElMessage.error(t('msg.parseFailed'))
-            return
-          }
-          await dv.openFile(file)
-        } else {
-          // 编辑器视图：.json 走旧版只读查看，其余（.nir 与嗅探判来的）按 NIR 读入
-          mode.value = 'editor'
-          try {
-            const lower = file.name.toLowerCase()
-            const data = lower.endsWith('.json') && !bySniff
-              ? loadJsonModel(await file.text(), file.name)
-              : await openNirFile(file)
-            handleFileDrop({ file, data })
-          } catch (error) {
-            console.error('文件解析失败:', error)
-            // 扩展名点明是 .nir/.json 的沿用原有"解析失败"文案；嗅探路由来的
-            // （NWB 试过不行/不是 HDF5，NIR 也读不开）报"无法识别的文件类型"
-            ElMessage.error(bySniff ? t('msg.unrecognizedFile') : (error.message || t('msg.parseFailed')))
-          }
+        const cfg = ROUTE_CONFIGS[target]
+        if (!cfg || typeof cfg.openFile !== 'function') {
+          // 尚未接入的线（配置表还没有该 route 条目）：按"无法识别的文件类型"处理
+          ElMessage.error(t('msg.unrecognizedFile'))
+          return
         }
+        await cfg.openFile(file, { bySniff })
       } finally {
         routingFile.value = false
       }
@@ -800,16 +1070,24 @@ export default {
 
     return {
       networkCanvasRef,
-      mode,
-      dataViewRef,
-      dataLabelState,
-      handleDataLabelState,
+      route,
+      // route 分派产物：前景数据线页壳（含组件与监听）、页壳实例 ref
+      activeView,
+      activeViewRef,
+      currentLabelState,
       openFileAuto,
       handleExportData,
-      aboutDialogVisible,
-      helpDialogVisible,
+      docsVisible,
+      docsDefaultTab,
+      showDocs,
       newNodeDialogVisible,
       pruneDialog,
+      onnxPending,
+      onnxDialogVisible,
+      onnxError,
+      sourceOnnx,
+      onOnnxDialogClose,
+      onOnnxImportConfirm,
       doc,
       viewData,
       validation,
@@ -821,10 +1099,6 @@ export default {
       loadSeq,
       hasModel,
       modified,
-      canUndo,
-      canRedo,
-      undoLabel,
-      redoLabel,
       validationText,
       issueWhere,
       statusCounts,
@@ -853,8 +1127,6 @@ export default {
       handleExportJson,
       undo,
       redo,
-      showAbout,
-      showHelp,
       t
     }
   }
@@ -874,6 +1146,17 @@ export default {
   color: var(--sv-text-regular);
 }
 
+/* 主内容区：顶栏 fixed 不占文档流，这里统一让出顶栏高度（48px）。
+ * 数据页壳（.data-view/.eeg-view，absolute inset:0）与编辑器树的 .main-view
+ * 都以本容器为定位父级，自然落在顶栏下方；home 页壳在本容器内随文档流滚动。 */
+.app-main {
+  position: absolute;
+  top: 48px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
 .main-view {
   position: absolute;
   top: 0;
@@ -886,11 +1169,12 @@ export default {
 }
 
 /* 顶部浮层容器:状态条/问题清单/面包屑按列排布,居中且限宽——
- * 限宽算入左上角菜单按钮(约 68px)的安全距离,任何窗口宽度都不重叠不截断。
+ * fixed 定位不随 .app-main 让位,top 在顶栏(48px)之下再留 16px 间距;
+ * 层级 1400 低于顶栏 1500,任何窗口宽度都不被顶栏遮挡。
  * 内容多时条内换行、容器内加行,高度自然增长。 */
 .top-overlay {
   position: fixed;
-  top: 16px;
+  top: 64px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 1400;
@@ -951,6 +1235,12 @@ export default {
 .status-hint {
   color: var(--sv-text-secondary);
   font-size: 14px;
+}
+
+/* 来源标注（P4 ONNX 导入轮）：文档由 ONNX 转换而来时的状态条补充说明 */
+.status-source {
+  color: var(--sv-primary-hover);
+  font-weight: 600;
 }
 
 /* 校验问题清单:top-overlay 容器内第二行,与状态条同宽,每条给定位标签 + 原因 */

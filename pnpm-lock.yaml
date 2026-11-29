@@ -36,6 +36,9 @@ importers:
       '@vitejs/plugin-vue':
         specifier: ^4.2.3
         version: 4.6.2(vite@4.5.14(@types/node@24.3.0)(sass@1.90.0))(vue@3.5.18)
+      edfcore:
+        specifier: ^0.6.325
+        version: 0.6.325
       sass:
         specifier: ^1.90.0
         version: 1.90.0
@@ -423,6 +426,11 @@ packages:
   detect-libc@2.0.4:
     resolution: {integrity: sha512-3UDv+G9CsCKO1WKMGw9fwq/SWJYbI0c5Y7LU1AXYoDdbhE2AHQ6N6Nb34sG8Fj7T5APy8qXDCKuuIHd1BR0tVA==}
     engines: {node: '>=8'}
+
+  edfcore@0.6.325:
+    resolution: {integrity: sha512-KpBI/6MFGjVQE62PoPvIGJzX4ipa/4zCKgV2irIqMPL80npF5Ysdz9yWMpzuYHU/EFSegqFLvC6yeYglRu282Q==}
+    engines: {node: '>=22.12.0'}
+    hasBin: true
 
   element-plus@2.10.7:
     resolution: {integrity: sha512-bL4yhepL8/0NEQA5+N2Q6ZVKLipIDkiQjK2mqtSmGh6CxJk1yaBMdG5HXfYkbk1htNcT3ULk9g23lzT323JGcA==}
@@ -1019,6 +1027,8 @@ snapshots:
     optional: true
 
   detect-libc@2.0.4: {}
+
+  edfcore@0.6.325: {}
 
   element-plus@2.10.7(vue@3.5.18):
     dependencies:

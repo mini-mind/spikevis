@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """端到端对数的官方参考:用 nir 官方库对 test/complex_nir_test_model.nir 做
-与 test/e2e_edit.test.mjs 完全相同的一组编辑,写出 test/output/reference_edited.nir。
+与 test/nirEdit.test.mjs 完全相同的一组编辑,写出 test/output/reference_edited.nir。
 
 编辑序列(与 JS 侧逐条对应):
 1. 删 delay1(连同与它相连的边);
@@ -8,9 +8,9 @@
 3. threshold1 的 threshold 整体设 0.75;
 4. 重命名 if1 -> if_gate(边同步)。
 
-注意:nir.write 会把 /version 写成本包版本号(1.0.8),而 JS 侧无损保留原文件的
-'1.0.6'。对数要求内容相等,所以这里在写出后用 h5py 把 /version 改回 '1.0.6',
-并在报告里写明这一处与官方写路径的差别(仅测试参考文件,不涉及官方库行为)。
+注意:nir.write 会把 /version 写成本包版本号(1.0.8),JS 侧无损保留锚点文件里的
+版本(2026-11-29 换新锚点后同为 1.0.8)。对数要求内容相等,写出后仍用 h5py 把
+/version 回填为锚点版本(幂等),保持"参照文件版本始终对齐锚点"的机制不变。
 
 用法:.venv/bin/python test/reference_edit.py
 """
@@ -69,7 +69,7 @@ def main():
     # /version 改回原文件版本(见文件头说明)
     with h5py.File(OUT, 'r+') as f:
         del f['version']
-        f.create_dataset('version', data='1.0.6')
+        f.create_dataset('version', data='1.0.8')
 
     print('reference written:', OUT)
     print('nodes:', sorted(nodes))

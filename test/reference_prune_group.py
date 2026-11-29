@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""剪枝+成组的官方参考(对照 test/prune_group_e2e.test.mjs):
+"""剪枝+成组的官方参考(对照 test/nirTransform.test.mjs):
 用官方 nir 库对两个模型做与 JS 侧完全相同的操作,写出:
 
 - test/output/reference_pruned_grouped_complex.nir
@@ -10,8 +10,8 @@
     再把 threshold+scale 编成子图节点 group(内部 input/output shape [32])。
 
 与官方写路径的三处刻意差别(仅测试参考文件,不涉及官方库行为,报告里写明):
-1. nir.write 会把 /version 写成本包版本号,JS 侧无损保留原文件的版本
-   (complex 是 1.0.6)——写出后用 h5py 改回原文件的版本;
+1. nir.write 会把 /version 写成本包版本号,JS 侧无损保留锚点文件的版本
+   (2026-11-29 换新锚点后 complex 同为 1.0.8)——写出后仍用 h5py 回填锚点版本(幂等);
 2. all_types 的嵌套 CubaLIF 在原文件里没有 v_reset/w_in 数据集(官方读回时补默认值),
    官方重写会把补出来的数组写回文件——写出后用 h5py 删掉这两个数据集;
 3. 组的内部结构按 JS 侧成组的确定性行为搭:组内边在成员边在前、
@@ -143,7 +143,7 @@ def main():
     rc |= write_reference(
         os.path.join(ROOT, 'test', 'complex_nir_test_model.nir'),
         os.path.join(OUT, 'reference_pruned_grouped_complex.nir'),
-        '1.0.6',
+        '1.0.8',
     )
     rc |= write_reference(
         os.path.join(ROOT, 'test', 'all_types_model.nir'),

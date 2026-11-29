@@ -306,13 +306,14 @@ export default {
 </script>
 
 <style scoped>
-/* 侧栏:宽度自适应,窄屏占满减 32px;滑入滑出用 transform(不依赖定宽的 right 值) */
+/* 侧栏:宽度自适应,窄屏占满减 32px;滑入滑出用 transform(不依赖定宽的 right 值)。
+ * top 从顶栏(Q2, 48px)之下起、高度让出顶栏,不再被顶栏盖住头部 */
 .model-sidebar {
   position: fixed;
-  top: 0;
+  top: 48px;
   right: 0;
   width: min(360px, calc(100vw - 32px));
-  height: 100vh;
+  height: calc(100vh - 48px);
   background-color: var(--sv-bg-panel);
   border-left: 1px solid var(--sv-border-strong);
   box-shadow: var(--sv-inset-highlight), var(--sv-shadow-panel);

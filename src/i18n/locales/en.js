@@ -16,31 +16,49 @@ export const dict = {
     create: 'Create',
   },
 
+  // Empty-state formats card (P5 productization: shared by the NwbView / EegView empty
+  // states; format names are language-neutral, only title/tag/note are translated)
+  formats: {
+    title: 'Supported formats',
+    list: 'NWB · EDF · BDF · NIR · ONNX',
+    planned: 'BrainVision · SNIRF · NeuroML',
+    plannedTag: 'In development',
+    dropNote: 'Drop a file and the matching view opens',
+  },
+
+  // Top bar and hamburger menu (Q2 trim): the menu has exactly four items
+  // (open / home / language / docs); tool entries (new/connect/export) live in the
+  // top bar's route toolbar; undo/redo are keyboard-only, no menu wording.
   menu: {
-    toData: 'Spike labeling view',
-    toEditor: 'NIR editor',
-    // Unified open entry (auto-detect round): shared by both modes, the view is picked by type
+    title: 'Menu',
     openFile: 'Open file…',
+    home: 'Home',
+    language: '中文',
+    docs: 'Docs',
+    // Top bar route toolbar entries
     newNode: 'New node',
-    newNodeNeedsModel: ' (load a model first)',
     connectMode: 'Connect mode',
     connectModeOff: 'Exit connect mode',
-    undoPlain: 'Undo (Ctrl+Z)',
-    undoLabel: 'Undo: {label} (Ctrl+Z)',
-    redoPlain: 'Redo (Ctrl+Shift+Z)',
-    redoLabel: 'Redo: {label} (Ctrl+Shift+Z)',
-    undoDataPlain: 'Undo label (Ctrl+Z)',
-    undoLabelData: 'Undo label: {label} (Ctrl+Z)',
-    redoDataPlain: 'Redo label (Ctrl+Shift+Z)',
-    redoLabelData: 'Redo label: {label} (Ctrl+Shift+Z)',
     exportNir: 'Export .nir',
-    exportNirNeedsModel: 'Export .nir (load a model first)',
-    exportJson: 'Export JSON (view-only)',
+    exportJson: 'Export JSON',
     exportLabels: 'Export labels',
-    exportLabelsNeedsFile: 'Export labels (open a file first)',
-    about: 'About',
-    help: 'Help',
-    language: '中文',
+    exportEvents: 'Export annotations (TSV)',
+  },
+
+  // Home page (Q3): brand subtitle + four format cards + planned formats
+  home: {
+    subtitle: 'Neurophysiology and brain-inspired full-flow workbench in the browser; data never leaves your machine',
+    cardEeg: 'EEG annotations',
+    cardEegDesc: 'Open EDF / BDF recordings, browse multi-channel waveforms and insert annotation events',
+    cardNwb: 'NWB spike labeling',
+    cardNwbDesc: 'Open local NWB data and label units as good / mua / noise',
+    cardNir: 'NIR model editing',
+    cardNirDesc: 'Open and surgically edit spiking-network models, parameters edited in place',
+    cardOnnx: 'ONNX import',
+    cardOnnxDesc: 'Convert ONNX models into spiking networks, straight into the editor',
+    trySample: 'Try a sample',
+    sampleFailed: 'Failed to load the sample, please retry',
+    planned: 'Planned formats BrainVision · SNIRF/fNIRS · NeuroML',
   },
 
   status: {
@@ -51,6 +69,8 @@ export const dict = {
     invalid: 'Validation failed: {n} issue(s) (export blocked)',
     hint: 'Ctrl+click multi-select · Shift+click extend · drag empty canvas to box-select (Ctrl adds) · middle-drag pan · Delete removes selection · right-click menu · Ctrl+Z undo, Ctrl+Shift+Z redo',
     counts: '{nodes} nodes / {edges} edges',
+    // Editor status-bar source note (P4 ONNX import round)
+    onnxSource: 'Converted from ONNX',
   },
 
   // Spike labeling view (design-UX §5; B3 adds labeling interaction and history wording)
@@ -98,6 +118,71 @@ export const dict = {
     act: {
       label: 'Label {n} unit(s) as {label}',
       clear: 'Clear labels of {n} unit(s)',
+    },
+  },
+
+  // EEG waveform viewing & annotation view (P4 EDF line; open/guards/status bar/
+  // controls/event annotation/export)
+  eeg: {
+    app: {
+      subtitle: 'EEG waveform viewing & annotation',
+    },
+    dropOpen: 'Open file…',
+    dropHint: 'or drop any supported file here (type auto-detected)',
+    dropPrivacy: 'Files are read locally in your browser, never uploaded',
+    dropLimit: 'Supports EDF / EDF+ / BDF (.edf / .bdf / .rec); caps: 1 GB, 512 signals',
+    parsing: 'Reading…',
+    // Open failures (EdfOpenError.code -> message, mapping table in EegView.vue header)
+    fileTooLarge: 'File is {size}, over the 1 GB hard cap',
+    tooShort: 'File is too short to be a valid EDF/BDF file',
+    badHeader: 'File header fields are missing or contradictory; cannot read',
+    badSignalCount: 'Signal count in the file header is invalid',
+    unsupportedFormat: 'Not an EDF/BDF file (unknown version marker)',
+    tooLarge: 'File is over the 1 GB cap and cannot be read',
+    tooManySignals: 'Too many signals: over the 512 limit',
+    windowTooLarge: 'This time window covers too much data; reduce "seconds per screen" and retry',
+    readFailed: 'Failed to read window data',
+    workerFailed: 'Failed to start the reader engine, please reload',
+    noSignals: 'The file has no signal channels (annotations only?); nothing to draw',
+    zeroDuration: 'The file record duration is 0; nothing to draw',
+    // Status bar and controls
+    statusMeta: '{channels} signals · duration {duration}',
+    statusRate: 'Sample rate {lo}–{hi} Hz',
+    statusWindow: 'Window {a} – {b}',
+    decimHint: '{n} points in window; drawn min/max per pixel column',
+    windowWidth: 'Seconds per screen',
+    sensitivity: 'Sensitivity',
+    sensitivityUnit: 'µV/div',
+    polarity: 'Negative up (clinical convention)',
+    pagePrev: 'Previous screen',
+    pageNext: 'Next screen',
+    // Event annotation (label set: artifact / spike / mark; display names bilingual)
+    labelArtifact: 'Artifact',
+    labelSpike: 'Spike',
+    labelMark: 'Mark',
+    cursorAt: 'Cursor {t}',
+    trackAnnotations: 'EDF+ annotations (read-only)',
+    trackEvents: 'Annotated events',
+    panelTitle: 'Events panel',
+    userEventsTitle: 'Annotated events',
+    userEventsEmpty: 'Click the waveform to place the cursor, then press 1/2/3 to add events',
+    annotationsTitle: 'EDF+ annotations (read-only)',
+    annotationsEmpty: 'No EDF+ annotations in this file',
+    listMore: '…{n} more not listed',
+    hotkeysHint: '1/2/3 add event · 0 remove nearest to cursor · Ctrl+Z undo · wheel/drag to pan',
+    exportEvents: 'Export annotations TSV',
+    exportEmptyTitle: 'No annotations yet',
+    exportEmptyBody: 'There are no annotated events. Export an empty TSV anyway?',
+    exportEmptyProceed: 'Export anyway',
+    exportDone: 'Exported {name} ({n} annotated events)',
+    exportFailed: 'Export failed',
+    act: {
+      addArtifact: 'Add artifact event',
+      addSpike: 'Add spike event',
+      addMark: 'Add mark event',
+      removeArtifact: 'Remove artifact event',
+      removeSpike: 'Remove spike event',
+      removeMark: 'Remove mark event',
     },
   },
 
@@ -162,9 +247,9 @@ export const dict = {
   about: {
     title: 'About',
     tagline: 'View and surgically edit NIR (spiking-network exchange format) models in your browser.',
-    // Product subtitle (rebrand: one-line description of the two-format scope)
-    subtitle: 'Neural data tools in your browser: NIR model editing + NWB spike labeling',
-    version: 'Version 1.1.0',
+    // Product subtitle (P5: one line covering all four formats)
+    subtitle: 'Neural data workbench in your browser: EEG annotations · NWB spike labeling · NIR model editing · ONNX import',
+    version: 'Version 1.2.0',
     details: 'Features & supported node types',
     featureFiles: 'Opens .nir / .h5 / .hdf5 / .json files; drag and drop supported',
     featureGraph: 'Interactive graph: zoom, pan, right-click editing',
@@ -187,28 +272,72 @@ export const dict = {
     licenseHdf5: 'HDF5 library — copyright notice and license terms (original text)',
   },
 
-  // Help dialog (added in the rebrand round): common section = one line per mode +
-  // the auto-detect line + privacy; the per-mode section follows the current mode
-  // (editor / data), keys mirror about.*
-  help: {
-    title: 'Help',
-    commonTitle: 'The two modes',
+  // Docs dialog (Q2, merges the former help dialog and about dialog): six tabs —
+  // quick start / EEG / NWB / NIR editor / ONNX import / about & licenses.
+  // Per-mode items reuse the former help.* wording (entry wording changed from "menu"
+  // to "top bar"); the about tab reuses about.* keys (content merged into this dialog,
+  // keys keep their original prefix).
+  docs: {
+    title: 'Docs',
+    tabQuick: 'Quick start',
+    tabEeg: 'EEG',
+    tabNwb: 'NWB',
+    tabNir: 'NIR editor',
+    tabOnnx: 'ONNX import',
+    tabAbout: 'About & licenses',
+    // Quick start: three modes + auto routing + privacy
+    modesTitle: 'The three modes',
     modeEditor: 'Editor mode: open and surgically edit NIR (spiking-network exchange format) models in your browser.',
     modeData: 'Labeling mode: open local NWB spike data and label units as good / mua / noise.',
-    autoRoute: 'Opening a file auto-detects its type and picks the matching view: .nir / .json go to the editor, .nwb goes to labeling; .h5 / .hdf5 and unknown types are detected from the file content.',
+    modeEeg: 'EEG waveform mode: open local EDF / BDF EEG data, browse multi-channel waveforms and add annotation events.',
+    autoRoute: 'Opening a file auto-detects its type and picks the matching view: .nir / .json go to the editor (.onnx is converted on import), .nwb goes to labeling, .edf / .bdf / .rec go to EEG waveforms; .h5 / .hdf5 and unknown types are detected from the file content.',
     privacy: 'Privacy: files are processed only in your browser, never uploaded.',
-    editorTitle: 'Editor mode',
-    editorFiles: 'Open / save: menu "Open file…" auto-detects the type (.nir / .h5 / .hdf5 / .json all open here); "Export .nir" saves (validation must pass); "Export JSON" is view-only and not round-trippable.',
-    editorCanvas: 'Canvas editing: right-click empty space for a new node; connect via connect mode or right-click "Connect from this node"; Ctrl-click several nodes then right-click "Group"; right-click a node for "Prune channels"; Delete removes selection; Ctrl+Z / Ctrl+Shift+Z undo/redo.',
-    editorLanguage: 'Language: click English / 中文 in the menu to switch the UI instantly.',
-    dataTitle: 'Labeling mode',
-    dataOpen: 'Open a local NWB: the menu "Open file…" and drag-and-drop both auto-detect the type (.nwb goes straight to labeling, .h5 / .hdf5 by content); caps are 500 MB and 2000 units — larger files error out.',
-    dataSync: 'List and raster scroll together: the unit list and the spike raster stay in sync; click a unit to view and label its spikes.',
-    dataHotkeys: 'Hotkey labeling: 1 = good, 2 = mua, 3 = noise, 0 = clear label.',
-    dataNext: 'N = jump to the next unlabeled unit.',
-    dataTimeWindow: 'Time window: drag on the raster to select, double-click to reset.',
-    dataExport: 'Export: builds a phy-compatible session zip (10 files) that opens in phy / SpikeInterface.',
-    dataUndo: 'Undo/redo: Ctrl+Z / Ctrl+Shift+Z (the menu also has undo/redo label entries).',
+    // Quick start: three-mode shortcut table (rows = keys, columns = EEG / NWB / NIR editor; "—" = no meaning)
+    keysTitle: 'Shortcuts (all modes)',
+    keysColKey: 'Key',
+    keysColEeg: 'EEG',
+    keysColNwb: 'NWB',
+    keysColNir: 'NIR editor',
+    keysUndo: 'Undo',
+    keysRedo: 'Redo',
+    keys1Eeg: 'Insert an artifact event at the cursor',
+    keys2Eeg: 'Insert a spike event at the cursor',
+    keys3Eeg: 'Insert a mark event at the cursor',
+    keys0Eeg: 'Remove the nearest annotated event to the cursor',
+    keys1Nwb: 'Label the selected units as good',
+    keys2Nwb: 'Label the selected units as mua',
+    keys3Nwb: 'Label the selected units as noise',
+    keys0Nwb: 'Clear the labels of the selected units',
+    keysNNwb: 'Jump to the next unlabeled unit',
+    // EEG tab (the former help EEG section, flattened)
+    eegTitle: 'EEG waveform mode',
+    eegOpen: 'Open a local EDF / BDF: the top bar "Open file…" and drag-and-drop both auto-detect the type (.edf / .bdf / .rec go straight to the EEG view); caps are 1 GB and 512 signals — larger files error out.',
+    eegNavigate: 'Waveform browsing: the time ruler and event track stay fixed on top, channels stack below one per row; wheel or horizontal drag pans the time window, "seconds per screen" zooms time, sensitivity (µV/div) scales amplitude, and "negative up" flips to the clinical convention.',
+    eegLazy: 'Large files load lazily per window: only the visible time window is read, moving the window reads new data, and the whole file never enters memory; when data is denser than pixels, each pixel column shows its min/max so the waveform envelope stays honest.',
+    eegHotkeys: 'Hotkey annotation: click the waveform to place the cursor, then 1 = artifact, 2 = spike, 3 = mark, 0 = remove the nearest annotated event to the cursor.',
+    eegEvents: 'Event track: the top strip shows EDF+ annotations (read-only) and your annotated events side by side, in distinct styles; the right panel lists them and clicking jumps to the time.',
+    eegExport: 'Export: "Export annotations TSV" in the right panel downloads <original name>_events.tsv (onset_s + label columns; your events only, no EDF+ annotations).',
+    eegUndo: 'Undo/redo: Ctrl+Z / Ctrl+Shift+Z.',
+    // NWB tab (the former help labeling section, flattened)
+    nwbTitle: 'Labeling mode',
+    nwbOpen: 'Open a local NWB: the top bar "Open file…" and drag-and-drop both auto-detect the type (.nwb goes straight to labeling, .h5 / .hdf5 by content); caps are 500 MB and 2000 units — larger files error out.',
+    nwbSync: 'List and raster scroll together: the unit list and the spike raster stay in sync; click a unit to view and label its spikes.',
+    nwbHotkeys: 'Hotkey labeling: 1 = good, 2 = mua, 3 = noise, 0 = clear label.',
+    nwbNext: 'N = jump to the next unlabeled unit.',
+    nwbTimeWindow: 'Time window: drag on the raster to select, double-click to reset.',
+    nwbExport: 'Export: builds a phy-compatible session zip (10 files) that opens in phy / SpikeInterface.',
+    nwbUndo: 'Undo/redo: Ctrl+Z / Ctrl+Shift+Z.',
+    // NIR editor tab (the former help editor section, flattened)
+    nirTitle: 'Editor mode',
+    nirFiles: 'Open / save: the top bar "Open file…" auto-detects the type (.nir / .h5 / .hdf5 / .json all open here); "Export .nir" saves (validation must pass); "Export JSON" is view-only and not round-trippable.',
+    nirCanvas: 'Canvas editing: right-click empty space for a new node; connect via connect mode or right-click "Connect from this node"; Ctrl-click several nodes then right-click "Group"; right-click a node for "Prune channels"; Delete removes selection; Ctrl+Z / Ctrl+Shift+Z undo/redo.',
+    nirLanguage: 'Language: click English / 中文 in the top bar or the menu to switch the UI instantly.',
+    // ONNX import tab (Q2, new per-mode help: open -> dialog options -> convert into editor -> unsupported ops listed)
+    onnxTitle: 'ONNX import',
+    onnxOpen: 'Open a .onnx file: the top bar "Open file…" or dropping it into the window both auto-detect it (.onnx enters the import flow).',
+    onnxDialog: 'Import dialog: choose how ReLU is handled (mapped to Threshold units, or converted to a spiking neuron with adjustable vThreshold and tau); the panel also lists the importable operator coverage.',
+    onnxConvert: '"Convert and open" goes straight into the editor, with a "converted from ONNX" note in the status bar; the result edits and exports like any other model.',
+    onnxUnsupported: 'Unsupported operators (MaxPool, Softmax, BatchNorm, etc.) are listed with reasons and the model is not loaded; replace or fold them on the training side first, then import.',
   },
 
   newNode: {
@@ -312,6 +441,53 @@ export const dict = {
     pruneChannels: 'Prune {node} (keep {count} channels)',
     group: 'Group as {name}',
     ungroup: 'Expand subgraph {node}',
+  },
+
+  // ONNX import dialog (P4 deliverable B; supported scope read from core/onnx/map.js,
+  // error text via src/io/onnxImport.js)
+  onnx: {
+    title: 'Import ONNX model',
+    fileName: 'File',
+    reluHandling: 'ReLU handling',
+    reluThreshold: 'Map to threshold units (Threshold)',
+    reluLif: 'Convert to spiking neurons (LIF)',
+    lifParams: 'LIF parameters',
+    vThreshold: 'Threshold voltage vThreshold',
+    tau: 'Time constant tau',
+    invalidParam: 'Values must be > 0',
+    importBtn: 'Convert and open',
+    supportTitle: 'Supported operators',
+    unsupportedTitle: 'Commonly unsupported operators',
+    statusDirect: 'direct',
+    statusNeedsFusion: 'needs fusion with neighbors',
+    statusOptionalLif: 'optionally spiking neurons',
+    inlineNote: 'inlined; no separate node is created',
+    // Import failures (OnnxConversionError.code -> message, mapping in src/io/onnxImport.js)
+    errTitle: 'Import failed',
+    errNotOnnx: 'This is not an ONNX model file',
+    errBadProto: 'The file content is invalid or corrupted and cannot be parsed',
+    errUnsupportedOps: 'The following operators cannot be imported yet:',
+    errUnsupportedDtype: 'Tensor {tensor} uses an unsupported data type {dtype}',
+    errExternalData: 'Tensor {tensor} stores its weights in an external file (ONNX external data); not supported',
+    errUnsupportedFeature: 'The model uses an unsupported storage feature: {feature}',
+    errAttrUnsupported: 'Operator {op} has attribute {attr} outside the importable range',
+    errAddNotFusable: 'An add node cannot be merged into the preceding linear layer; not supported',
+    errMatmulNonconstWeight: 'A matrix multiplication uses non-constant (dynamic) weights; not supported',
+    errUnsupportedPattern: 'A node connection pattern is outside the importable range',
+    errShapeFailed: 'Some shapes could not be inferred; cannot import',
+    errInvalidDoc: 'The converted result failed the consistency check:',
+    errGeneric: 'Import failed; please check the file',
+    unsup: {
+      MaxPool: 'NIR has no max-pooling unit (only average pooling, which means something different)',
+      Sigmoid: 'NIR has no unit for this activation function',
+      Tanh: 'NIR has no unit for this activation function',
+      Softmax: 'NIR has no unit for Softmax',
+      Reshape: 'NIR has no reshape unit; a bypass would leave mismatched shapes on the two ends of an edge',
+      Gather: 'NIR has no matching unit',
+      Concat: 'Multi-way concatenation is incompatible with single-input single-output units',
+      Transpose: 'NIR has no unit for transposition',
+      BatchNormalization: 'Fold it into linear layers offline first, then import',
+    },
   },
 
   msg: {

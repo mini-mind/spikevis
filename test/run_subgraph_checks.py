@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """进子图编辑对数总跑批(进子图轮新增,作为 run_e2e_check.py 的姊妹篇)。
 
-前置:先跑 `node --test test/subgraph_edit.test.mjs`,它用 JS 核心模块做
+前置:先跑 `node --test test/nirEdit.test.mjs`,它用 JS 核心模块做
 "成组 -> 进子图内部编辑"并写出:
   test/output/subgraph_edited.nir           (complex 模型,完整编辑)
   test/output/subgraph_edited_negative.nir  (故意漏做内部参数修改的阴性对照)
@@ -52,7 +52,7 @@ def main():
 
     for src, _ref, _label in PAIRS_EQUAL:
         if not os.path.exists(os.path.join(OUT, src)):
-            print(f'{src} missing; run `node --test test/subgraph_edit.test.mjs` first')
+            print(f'{src} missing; run `node --test test/nirEdit.test.mjs` first')
             return 1
 
     # 1. 官方库参考编辑
