@@ -4,8 +4,8 @@
  * 把结果写到 test/output/editor_edited.nir;
  * 同时写一份"漏做参数修改"的阴性对照文件 editor_edited_negative.nir。
  *
- * 之后由 tools/run_e2e_check.py 用官方库生成参考文件并比对(内容相等 +
- * 阴性对照必须报出差异)。编辑序列与 tools/reference_edit.py 逐条对应。
+ * 之后由 test/run_e2e_check.py 用官方库生成参考文件并比对(内容相等 +
+ * 阴性对照必须报出差异)。编辑序列与 test/reference_edit.py 逐条对应。
  */
 
 import { describe, it } from 'node:test';
@@ -23,7 +23,7 @@ const SRC = path.join(ROOT, 'test', 'complex_nir_test_model.nir');
 const OUT_DIR = path.join(ROOT, 'test', 'output');
 
 /**
- * 编辑序列(与 tools/reference_edit.py 逐条对应):
+ * 编辑序列(与 test/reference_edit.py 逐条对应):
  * 1. 删 delay1(自动删相连边);
  * 2. 新建 lif2(LIF,256 通道)并连 threshold1 -> lif2 -> lif1;
  * 3. threshold1 的 threshold 整体设 0.75;

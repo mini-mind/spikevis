@@ -1,0 +1,12 @@
+# Python 环境仅用于测试：官方 nir 库对数（JS 编辑/写出 vs 官方实现）。
+# 用 uv 管理：`uv sync` 一键生成 .venv 并按 uv.lock 安装。
+# nir 升级时改这里的版本号并重跑全部对数测试（2026-11-29 核对 1.0.8 为 PyPI 最新）。
+[project]
+name = "spikevis-tests"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "nir==1.0.8",
+    "numpy",
+    "h5py",
+]

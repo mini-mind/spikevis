@@ -1,39 +1,22 @@
 <template>
   <div class="network-canvas" @click="closeContextMenu">
-    <!-- 拖拽提示区域 -->
-    <div v-if="!hasModel" class="drop-zone" @drop="handleDrop" @dragover="handleDragOver" @dragleave="handleDragLeave">
+    <!-- 拖拽提示区域（drop 交给 App 层窗口级统一路由，这里只做拖入高亮） -->
+    <div v-if="!hasModel" class="drop-zone" @dragover="handleDragOver" @dragleave="handleDragLeave">
       <div class="drop-content">
         <div class="logo">
-          <span class="logo-text">VIS</span>
+          <span class="logo-text">Spike</span>
+          <!-- 品牌 logo：动作电位波形（与 public/logo.svg 同款，内联以便 currentColor 联动主题） -->
           <div class="logo-icon">
-            <svg viewBox="0 0 24 24" fill="currentColor">
-              <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
-              <circle cx="8" cy="8" r="1.5" fill="currentColor"/>
-              <circle cx="16" cy="8" r="1.5" fill="currentColor"/>
-              <circle cx="8" cy="16" r="1.5" fill="currentColor"/>
-              <circle cx="16" cy="16" r="1.5" fill="currentColor"/>
-              <circle cx="12" cy="6" r="1.5" fill="currentColor"/>
-              <circle cx="12" cy="18" r="1.5" fill="currentColor"/>
-              <line x1="8" y1="8" x2="16" y2="8" stroke="currentColor" stroke-width="1"/>
-              <line x1="8" y1="16" x2="16" y2="16" stroke="currentColor" stroke-width="1"/>
-              <line x1="12" y1="6" x2="8" y2="8" stroke="currentColor" stroke-width="1"/>
-              <line x1="12" y1="6" x2="16" y2="8" stroke="currentColor" stroke-width="1"/>
-              <line x1="12" y1="18" x2="8" y2="16" stroke="currentColor" stroke-width="1"/>
-              <line x1="12" y1="18" x2="16" y2="16" stroke="currentColor" stroke-width="1"/>
+            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+              <path d="M 2 14 H 8 L 11.5 4 L 14 17 L 16.5 14 H 22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </div>
-          <span class="logo-text">NIR</span>
+          <span class="logo-text">Vis</span>
         </div>
-        <button class="open-button" @click="openFileBrowser">
+        <!-- 打开按钮：原始 File 交 App.openFileAuto 按类型路由（编辑器空态也能直接开 NWB） -->
+        <button class="open-button" @click="$emit('requestOpen')">
           {{ t('canvas.openModel') }}
         </button>
-        <input
-          ref="fileInput"
-          type="file"
-          accept=".nir,.json"
-          style="display: none"
-          @change="handleFileSelect"
-        />
       </div>
     </div>
 
@@ -93,9 +76,6 @@
 import { ref, computed, markRaw, onMounted, nextTick, watch } from 'vue'
 import { Network } from 'vis-network'
 import { DataSet } from 'vis-data'
-import { ElMessage } from 'element-plus'
-import { openNirFile } from '../io/nirIO.js'
-import { loadJsonModel } from '../io/jsonLoader.js'
 import { t } from '../i18n/index.js'
 
 export default {
@@ -142,13 +122,12 @@ export default {
       default: ''
     }
   },
-  emits: ['nodeSelect', 'nodeDeselect', 'selectionChange', 'fileDrop', 'openFile', 'action'],
+  emits: ['nodeSelect', 'nodeDeselect', 'selectionChange', 'requestOpen', 'action'],
   setup(props, { emit }) {
     const networkContainer = ref(null)
     const network = ref(null)
     const nodes = ref(new DataSet())
     const edges = ref(new DataSet())
-    const fileInput = ref(null)
     // 连线模式内部状态:当前已选的起点节点
     const connectSource = ref('')
     // 右键菜单状态
@@ -830,35 +809,6 @@ export default {
       mono: { size: Number(cssVar('--sv-node-font-meta')) || 13, face: themeColor('--sv-font-mono'), color: themeColor('--sv-text-secondary'), mod: 'monospace' }
     })
 
-    const openFileBrowser = () => {
-      fileInput.value.click()
-    }
-
-    // 按扩展名分流:.json 走旧版查看,.nir 走核心读入
-    const readFileAny = async (file) => {
-      const lower = file.name.toLowerCase()
-      if (lower.endsWith('.json')) {
-        const text = await file.text()
-        return loadJsonModel(text, file.name)
-      }
-      return openNirFile(file)
-    }
-
-    const handleFileSelect = async (event) => {
-      const file = event.target.files[0]
-      if (file) {
-        try {
-          const nirData = await readFileAny(file)
-          emit('fileDrop', { file, data: nirData })
-        } catch (error) {
-          console.error('文件解析失败:', error)
-          ElMessage.error(error.message || t('msg.parseFailed'))
-        }
-      }
-      // 清空input值,允许重复选择同一文件
-      event.target.value = ''
-    }
-
     const handleDragOver = (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -873,25 +823,6 @@ export default {
       const y = e.clientY
       if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
         e.currentTarget.classList.remove('drag-over')
-      }
-    }
-
-    const handleDrop = async (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      e.currentTarget.classList.remove('drag-over')
-      const files = e.dataTransfer.files
-      if (files.length > 0) {
-        const file = files[0]
-        try {
-          const nirData = await readFileAny(file)
-          emit('fileDrop', { file, data: nirData })
-        } catch (error) {
-          console.error('文件解析失败:', error)
-          ElMessage.error(error.message || t('msg.parseFailed'))
-        }
-      } else {
-        ElMessage.warning(t('msg.invalidFile'))
       }
     }
 
@@ -943,13 +874,9 @@ export default {
 
     return {
       networkContainer,
-      fileInput,
       exportImage,
-      openFileBrowser,
-      handleFileSelect,
       handleDragOver,
       handleDragLeave,
-      handleDrop,
       contextMenu,
       closeContextMenu,
       emitAction,

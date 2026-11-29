@@ -4,9 +4,9 @@
  * mirror the meaning of the Chinese canonical messages.
  */
 export const dict = {
-  // Browser tab title (overrides the static one in index.html per language)
+  // Browser tab title (overrides the static one in index.html per language; product name stays)
   app: {
-    title: 'NIR Model Visualizer',
+    title: 'Spike Vis',
   },
 
   common: {
@@ -17,6 +17,9 @@ export const dict = {
   },
 
   menu: {
+    toData: 'Spike labeling view',
+    toEditor: 'NIR editor',
+    // Unified open entry (auto-detect round): shared by both modes, the view is picked by type
     openFile: 'Open file…',
     newNode: 'New node',
     newNodeNeedsModel: ' (load a model first)',
@@ -26,10 +29,17 @@ export const dict = {
     undoLabel: 'Undo: {label} (Ctrl+Z)',
     redoPlain: 'Redo (Ctrl+Shift+Z)',
     redoLabel: 'Redo: {label} (Ctrl+Shift+Z)',
+    undoDataPlain: 'Undo label (Ctrl+Z)',
+    undoLabelData: 'Undo label: {label} (Ctrl+Z)',
+    redoDataPlain: 'Redo label (Ctrl+Shift+Z)',
+    redoLabelData: 'Redo label: {label} (Ctrl+Shift+Z)',
     exportNir: 'Export .nir',
     exportNirNeedsModel: 'Export .nir (load a model first)',
     exportJson: 'Export JSON (view-only)',
+    exportLabels: 'Export labels',
+    exportLabelsNeedsFile: 'Export labels (open a file first)',
     about: 'About',
+    help: 'Help',
     language: '中文',
   },
 
@@ -43,6 +53,54 @@ export const dict = {
     counts: '{nodes} nodes / {edges} edges',
   },
 
+  // Spike labeling view (design-UX §5; B3 adds labeling interaction and history wording)
+  data: {
+    app: {
+      subtitle: 'Spike train labeling',
+    },
+    dropOpen: 'Open file…',
+    dropHint: 'or drop any supported file here (type auto-detected)',
+    dropPrivacy: 'Files are read locally in your browser, never uploaded',
+    dropLimit: 'Recommended under 200 MB (hard cap 500 MB) and 2000 units',
+    parsing: 'Reading…',
+    invalidHdf5: 'Not an HDF5 file',
+    noUnits: 'Units table not found (need id and spike_times under /units)',
+    workerFailed: 'Failed to start the reader engine, please reload',
+    statusCounts: '{units} units / {spikes} spikes',
+    statusLabeled: 'Labeled {done}/{total}',
+    oversampleHint: 'Window has {n} points, over 200k; shown thinned by stride {stride}',
+    listTitle: 'Units',
+    colSpikes: 'Spikes',
+    labelNone: 'unlabeled',
+    labelGood: 'good',
+    labelMua: 'mua',
+    labelNoise: 'noise',
+    panelTitle: 'Label panel',
+    panelMulti: '{n} units selected',
+    panelCurrent: 'Current label',
+    panelEmpty: 'Click a unit to view and label it',
+    clearLabel: 'Clear label',
+    nextUnlabeled: 'Next unlabeled (N)',
+    allLabeled: 'All units are labeled',
+    hotkeysHint: '1/2/3 label · 0 clear · Ctrl+Z undo',
+    timeHint: 'Drag to set time window · double-click to reset',
+    exportLabels: 'Export labels',
+    exportEmptyTitle: 'No labels yet',
+    exportEmptyBody: 'All {n} units are unlabeled. Export anyway?',
+    exportEmptyProceed: 'Export anyway',
+    exportDone: 'Exported {name} ({n} files: {files})',
+    exportFailed: 'Export failed',
+    tooManyUnits: 'Too many units: {n} exceeds the 2000 limit (canvas height cap)',
+    fileTooLarge: 'File is {size}, over the 500 MB hard cap (in-browser full-read memory limit)',
+    // units.issues is not shown in the UI (B5 decision: G1 promises the minimal /units
+    // semantic layer only; the reserved data.loadNoteBad dead key was removed with that
+    // decision, rationale in DataView.vue header comment).
+    act: {
+      label: 'Label {n} unit(s) as {label}',
+      clear: 'Clear labels of {n} unit(s)',
+    },
+  },
+
   issue: {
     whereEdge: 'Edge {src} → {dst}',
     whereNode: 'Node {node}',
@@ -50,7 +108,7 @@ export const dict = {
   },
 
   canvas: {
-    openModel: 'Open Model…',
+    openModel: 'Open file…',
     connectPick: 'Connect mode: click the source node',
     connectFrom: 'Connect mode: from "{src}", click a target node; click empty space to cancel',
     exitConnect: 'Exit connect',
@@ -104,6 +162,8 @@ export const dict = {
   about: {
     title: 'About',
     tagline: 'View and surgically edit NIR (spiking-network exchange format) models in your browser.',
+    // Product subtitle (rebrand: one-line description of the two-format scope)
+    subtitle: 'Neural data tools in your browser: NIR model editing + NWB spike labeling',
     version: 'Version 1.1.0',
     details: 'Features & supported node types',
     featureFiles: 'Opens .nir / .h5 / .hdf5 / .json files; drag and drop supported',
@@ -118,6 +178,37 @@ export const dict = {
     catGraph: 'Subgraphs',
     nirHome: 'NIR project homepage',
     nirSpec: 'NIR serialization spec',
+    // Acknowledgments & licenses (B5): notice texts stay in original English (legal
+    // texts are not translated); titles and explanations are bilingual.
+    licenses: 'Acknowledgments & licenses',
+    licenseIntro: 'Reading HDF5/NWB files uses h5wasm (developed by NIST, the U.S. National Institute of Standards and Technology; embeds the HDF5 library). The notice texts below are kept verbatim; h5wasm is used unmodified.',
+    licenseSource: 'Source: h5wasm {version}, {url} (notices taken verbatim from its LICENSE.txt)',
+    licenseNist: 'h5wasm — NIST-developed software notice (original text)',
+    licenseHdf5: 'HDF5 library — copyright notice and license terms (original text)',
+  },
+
+  // Help dialog (added in the rebrand round): common section = one line per mode +
+  // the auto-detect line + privacy; the per-mode section follows the current mode
+  // (editor / data), keys mirror about.*
+  help: {
+    title: 'Help',
+    commonTitle: 'The two modes',
+    modeEditor: 'Editor mode: open and surgically edit NIR (spiking-network exchange format) models in your browser.',
+    modeData: 'Labeling mode: open local NWB spike data and label units as good / mua / noise.',
+    autoRoute: 'Opening a file auto-detects its type and picks the matching view: .nir / .json go to the editor, .nwb goes to labeling; .h5 / .hdf5 and unknown types are detected from the file content.',
+    privacy: 'Privacy: files are processed only in your browser, never uploaded.',
+    editorTitle: 'Editor mode',
+    editorFiles: 'Open / save: menu "Open file…" auto-detects the type (.nir / .h5 / .hdf5 / .json all open here); "Export .nir" saves (validation must pass); "Export JSON" is view-only and not round-trippable.',
+    editorCanvas: 'Canvas editing: right-click empty space for a new node; connect via connect mode or right-click "Connect from this node"; Ctrl-click several nodes then right-click "Group"; right-click a node for "Prune channels"; Delete removes selection; Ctrl+Z / Ctrl+Shift+Z undo/redo.',
+    editorLanguage: 'Language: click English / 中文 in the menu to switch the UI instantly.',
+    dataTitle: 'Labeling mode',
+    dataOpen: 'Open a local NWB: the menu "Open file…" and drag-and-drop both auto-detect the type (.nwb goes straight to labeling, .h5 / .hdf5 by content); caps are 500 MB and 2000 units — larger files error out.',
+    dataSync: 'List and raster scroll together: the unit list and the spike raster stay in sync; click a unit to view and label its spikes.',
+    dataHotkeys: 'Hotkey labeling: 1 = good, 2 = mua, 3 = noise, 0 = clear label.',
+    dataNext: 'N = jump to the next unlabeled unit.',
+    dataTimeWindow: 'Time window: drag on the raster to select, double-click to reset.',
+    dataExport: 'Export: builds a phy-compatible session zip (10 files) that opens in phy / SpikeInterface.',
+    dataUndo: 'Undo/redo: Ctrl+Z / Ctrl+Shift+Z (the menu also has undo/redo label entries).',
   },
 
   newNode: {
@@ -244,6 +335,8 @@ export const dict = {
     exportedJson: 'Exported {name} (view-only, not a valid .nir)',
     invalidFile: 'Drop a valid file',
     parseFailed: 'Failed to parse file',
+    // Auto-detect round: unified error when a sniff-routed file also fails to read as NIR
+    unrecognizedFile: 'Unrecognized file type',
     boxDisconnectTitle: 'This will disconnect the graph',
     boxDisconnectBody: '{warnings} Apply "{label}" anyway?',
     boxConfirmProceed: 'Apply anyway',

@@ -9,8 +9,8 @@
   test/output/nested_edited_negative.nir    (漏做第二层参数修改的阴性对照)
   test/output/multiport_gate.nir            (多端口子图,校验闸门拦下的那种文件)
 
-本脚本(用装了官方 nir 库的解释器跑,如 .venv-nir/bin/python):
-1. 调 tools/reference_subgraph_edit.py 用官方库做同样编辑,写出参考文件;
+本脚本(用装了官方 nir 库的解释器跑,如 .venv/bin/python):
+1. 调 test/reference_subgraph_edit.py 用官方库做同样编辑,写出参考文件;
 2. 两个正向文件 vs 参考 —— 内容必须相等;
 3. 两个阴性对照 vs 参考 —— 必须报出差异;
 4. multiport_gate.nir 用官方库默认读回 —— 必须失败(证明导出闸门拦的是真问题)。

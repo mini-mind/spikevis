@@ -7,9 +7,9 @@ test/complex_nir_test_model.nir 与 test/all_types_model.nir 各做一次剪枝+
   test/output/pruned_grouped_complex_negative.nir  (故意少裁一个下游节点)
   test/output/pruned_grouped_all_types.nir         (完整编辑)
 
-本脚本(用装了官方 nir 库的解释器跑,如 .venv-nir/bin/python):
+本脚本(用装了官方 nir 库的解释器跑,如 .venv/bin/python):
 1. 官方库读回三个编辑器产物(默认 type_check=True)——必须全部成功;
-2. 调 tools/reference_prune_group.py 用官方库做同样编辑写出参考文件;
+2. 调 test/reference_prune_group.py 用官方库做同样编辑写出参考文件;
 3. 比对编辑器产物 vs 参考文件 —— complex 与 all_types 都必须内容相等;
 4. 阴性对照:比对 negative vs 参考文件 —— 必须报出差异。
 

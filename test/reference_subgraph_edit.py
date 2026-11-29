@@ -18,7 +18,7 @@
 2. 子图内部结构按 JS 侧成组/编辑的确定性行为搭(端口名 input/output、
    内部边顺序),与 reference_prune_group.py 的约定一致。
 
-用法:.venv-nir/bin/python tools/reference_subgraph_edit.py
+用法:.venv/bin/python test/reference_subgraph_edit.py
 """
 
 import os

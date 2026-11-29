@@ -1,6 +1,6 @@
 /**
  * 端到端剪枝+成组测试:对两个真实模型各做一次剪枝和一次成组,
- * 结果写到 test/output/,由 tools/run_prune_group_checks.py 用官方库核对:
+ * 结果写到 test/output/,由 test/run_prune_group_checks.py 用官方库核对:
  *
  * - test/output/pruned_grouped_complex.nir
  *     complex 模型:剪 scale1 保留下标 0..127(联动 linear1 权重行、affine1 权重列),
@@ -12,7 +12,7 @@
  *     阴性对照:同上但故意少裁一个下游节点(affine1 的权重列没裁),写出前
  *     校验必须失败(证明导出闸门会拦住),文件本身供"比对必须报差异"用。
  *
- * 编辑序列与 tools/reference_prune_group.py 逐条对应。
+ * 编辑序列与 test/reference_prune_group.py 逐条对应。
  */
 
 import { describe, it } from 'node:test';

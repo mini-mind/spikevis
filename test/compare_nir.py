@@ -8,9 +8,9 @@
    数组数值与 dtype、边、元数据。bytes 一律按 UTF-8 解码后比较。
 
 用法：
-  python tools/compare_nir.py A.nir B.nir
+  python test/compare_nir.py A.nir B.nir
       比较两文件；相同退出 0，不同退出 1 并列出差异。
-  python tools/compare_nir.py --mutate {weight|drop-dataset|swap-edge} SRC.nir OUT.nir
+  python test/compare_nir.py --mutate {weight|drop-dataset|swap-edge} SRC.nir OUT.nir
       把 SRC 故意改坏写到 OUT（改错一个权重 / 丢一个数据集 / 对调一条边），
       然后比较 SRC 与 OUT；报出差异退出 0（阴性对照通过），没报出差异退出 1。
 """

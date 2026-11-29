@@ -1,5 +1,5 @@
 /**
- * 形状推断测试：用 tools/gen_shape_expectations.py（官方 nir 1.0.8）生成的
+ * 形状推断测试：用 test/gen_shape_expectations.py（官方 nir 1.0.8）生成的
  * shape_expectations.json 作为参照，逐图对比 inferTypes 的结果：
  * - 推断后的节点集合（含自动前置 input_<名> / 自动补 output_<名>）；
  * - 每个节点的 input / output 类型；

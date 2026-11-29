@@ -6,8 +6,8 @@ test/complex_nir_test_model.nir 做一组编辑并写出:
   test/output/editor_edited.nir           (完整编辑)
   test/output/editor_edited_negative.nir  (故意漏做参数修改的阴性对照)
 
-本脚本(用装了官方 nir 库的解释器跑,如 .venv-nir/bin/python):
-1. 调 tools/reference_edit.py 用官方库做同样编辑,写出 reference_edited.nir;
+本脚本(用装了官方 nir 库的解释器跑,如 .venv/bin/python):
+1. 调 test/reference_edit.py 用官方库做同样编辑,写出 reference_edited.nir;
 2. 比对 editor_edited.nir vs reference_edited.nir —— 必须内容相等;
 3. 比对 editor_edited_negative.nir vs reference_edited.nir —— 必须报出差异。
 

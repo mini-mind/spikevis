@@ -1,24 +1,8 @@
-<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-  <!-- 外圆环 -->
-  <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>
-  
-  <!-- 四个角的节点 -->
-  <circle cx="8" cy="8" r="1.5" fill="currentColor"/>
-  <circle cx="16" cy="8" r="1.5" fill="currentColor"/>
-  <circle cx="8" cy="16" r="1.5" fill="currentColor"/>
-  <circle cx="16" cy="16" r="1.5" fill="currentColor"/>
-  
-  <!-- 上下中心节点 -->
-  <circle cx="12" cy="6" r="1.5" fill="currentColor"/>
-  <circle cx="12" cy="18" r="1.5" fill="currentColor"/>
-  
-  <!-- 水平连接线 -->
-  <line x1="8" y1="8" x2="16" y2="8" stroke="currentColor" stroke-width="1"/>
-  <line x1="8" y1="16" x2="16" y2="16" stroke="currentColor" stroke-width="1"/>
-  
-  <!-- 垂直连接线 -->
-  <line x1="12" y1="6" x2="8" y2="8" stroke="currentColor" stroke-width="1"/>
-  <line x1="12" y1="6" x2="16" y2="8" stroke="currentColor" stroke-width="1"/>
-  <line x1="12" y1="18" x2="8" y2="16" stroke="currentColor" stroke-width="1"/>
-  <line x1="12" y1="18" x2="16" y2="16" stroke="currentColor" stroke-width="1"/>
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <!-- Spike Vis 品牌 logo：动作电位波形。
+       一条水平基线，中间一个尖锐 spike：陡升 -> 过冲（正峰）-> 回落 -> 负波（超极化，幅度较小）-> 回基线。
+       stroke 用 currentColor 跟随主题色；2.5 线宽在 24 viewBox 下缩小到 16px 仍可辨认。 -->
+  <path d="M 2 14 H 8 L 11.5 4 L 14 17 L 16.5 14 H 22"
+        fill="none" stroke="currentColor" stroke-width="2.5"
+        stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

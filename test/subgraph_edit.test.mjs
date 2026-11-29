@@ -1,18 +1,18 @@
 /**
  * 进入子图编辑测试(进子图轮新增):
  * - 成组 -> 进子图改内部(改参数/改名/加节点/连线/断线/删节点)-> 校验通过 -> 写出;
- *   由 tools/run_subgraph_checks.py 用官方库做同样的编辑并比对内容相等;
+ *   由 test/run_subgraph_checks.py 用官方库做同样的编辑并比对内容相等;
  * - 阴性对照:故意漏做子图内部的一处参数修改,对账脚本必须报出差异;
  * - 撤销/重做跨进子图编辑连续可用(undo 到底回初始文档,同一引用);
  * - 子图端口保护:内部 Input/Output 端口删除被拒绝(人话原因);剪枝传播
  *   改到端口 shape 被拒绝;根层 Input/Output 删除不受影响;
  * - 两层嵌套:组中组,在第二层改参数、第一层改名,导出官方读回比对相等;
  * - 多端口子图:导出闸门拦截(官方库实测读不回),本测试同时写出该文件供
- *   tools/run_subgraph_checks.py 用官方库验证"默认读回必失败";
+ *   test/run_subgraph_checks.py 用官方库验证"默认读回必失败";
  * - 视图层:buildViewDataAt 按层建视图、类型按全路径键;clampViewPath 夹失效路径;
  *   changedNamesAt 取局部脏名字;changedNodeNames 在根层把内部变过的组标脏。
  *
- * 编辑序列与 tools/reference_subgraph_edit.py 逐条对应。
+ * 编辑序列与 test/reference_subgraph_edit.py 逐条对应。
  */
 
 import { describe, it } from 'node:test';
@@ -274,7 +274,7 @@ describe('多端口子图的导出闸门', () => {
     // 推断也必须失败(与官方单端口假设一致)
     assert.throws(() => inferTypes(grouped));
     // 故意写出(绕过闸门,仅作对账素材):官方库默认读回必须失败,
-    // 由 tools/run_subgraph_checks.py 核验——这就是闸门存在的原因
+    // 由 test/run_subgraph_checks.py 核验——这就是闸门存在的原因
     await writeOut(grouped, 'multiport_gate.nir');
   });
 });

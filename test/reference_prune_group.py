@@ -17,7 +17,7 @@
 3. 组的内部结构按 JS 侧成组的确定性行为搭:组内边在成员边在前、
    内部 IO 边在后(input 先于 output),父图边保持原相对顺序。
 
-用法:.venv-nir/bin/python tools/reference_prune_group.py
+用法:.venv/bin/python test/reference_prune_group.py
 """
 
 import os

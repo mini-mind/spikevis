@@ -5,9 +5,9 @@
  * 中文模板与核心层自带 message 措辞保持一致。
  */
 export const dict = {
-  // 浏览器标签页标题（index.html 的静态标题会被这里按语言覆盖）
+  // 浏览器标签页标题（index.html 的静态标题会被这里按语言覆盖；产品名 Spike Vis 不随语言变）
   app: {
-    title: 'NIR模型可视化工具',
+    title: 'Spike Vis',
   },
 
   common: {
@@ -18,7 +18,10 @@ export const dict = {
   },
 
   menu: {
-    openFile: '载入新文件',
+    toData: '数据打标视图',
+    toEditor: 'NIR 编辑器',
+    // 统一打开入口（自动识别轮）：两种模式共用，类型识别后自动选视图
+    openFile: '打开文件…',
     newNode: '新建节点',
     newNodeNeedsModel: '（先载入模型）',
     connectMode: '连线模式',
@@ -27,10 +30,17 @@ export const dict = {
     undoLabel: '撤销：{label}（Ctrl+Z）',
     redoPlain: '重做（Ctrl+Shift+Z）',
     redoLabel: '重做：{label}（Ctrl+Shift+Z）',
+    undoDataPlain: '撤销打标（Ctrl+Z）',
+    undoLabelData: '撤销打标：{label}（Ctrl+Z）',
+    redoDataPlain: '重做打标（Ctrl+Shift+Z）',
+    redoLabelData: '重做打标：{label}（Ctrl+Shift+Z）',
     exportNir: '导出 .nir',
     exportNirNeedsModel: '导出 .nir（先载入模型）',
     exportJson: '导出 JSON（仅查看，不可往返）',
+    exportLabels: '导出打标结果',
+    exportLabelsNeedsFile: '导出打标结果（先打开文件）',
     about: '关于',
+    help: '帮助',
     language: 'English',
   },
 
@@ -44,6 +54,53 @@ export const dict = {
     counts: '{nodes} 节点 / {edges} 边',
   },
 
+  // 数据打标视图（design-UX §5；B3 起含打标交互与历史文案）
+  data: {
+    app: {
+      subtitle: '放电数据打标',
+    },
+    dropOpen: '打开文件…',
+    dropHint: '或把任意支持的文件拖到这里（自动识别类型）',
+    dropPrivacy: '文件只在你的浏览器里读取，不会上传',
+    dropLimit: '文件建议 ≤ 200 MB（硬上限 500 MB）、≤ 2000 个单元',
+    parsing: '正在读取…',
+    invalidHdf5: '这不是 HDF5 文件',
+    noUnits: '没找到 units 表（/units 下需要 id 与 spike_times 列）',
+    workerFailed: '读取引擎启动失败，请刷新重试',
+    statusCounts: '{units} 单元 / {spikes} 放电',
+    statusLabeled: '已打标 {done}/{total}',
+    oversampleHint: '当前窗口 {n} 点，超 20 万按步长 {stride} 抽稀显示',
+    listTitle: '单元',
+    colSpikes: '放电数',
+    labelNone: '未打标',
+    labelGood: 'good',
+    labelMua: 'mua',
+    labelNoise: 'noise',
+    panelTitle: '标签侧栏',
+    panelMulti: '已选 {n} 个单元',
+    panelCurrent: '当前标签',
+    panelEmpty: '点击左侧单元查看与打标',
+    clearLabel: '清除标签',
+    nextUnlabeled: '下一个未打标（N）',
+    allLabeled: '全部单元都已打标',
+    hotkeysHint: '1/2/3 打标 · 0 清除 · Ctrl+Z 撤销',
+    timeHint: '拖拽设时间窗 · 双击复位',
+    exportLabels: '导出打标结果',
+    exportEmptyTitle: '还没有任何打标',
+    exportEmptyBody: '当前 {n} 个单元全部未打标，仍要导出吗？',
+    exportEmptyProceed: '仍要导出',
+    exportDone: '已导出 {name}（{n} 个文件：{files}）',
+    exportFailed: '导出失败',
+    tooManyUnits: '单元数 {n} 超过上限 2000，无法打开（画布高度上限）',
+    fileTooLarge: '文件 {size} 超过硬上限 500 MB（浏览器内整读内存限制）',
+    // 注：units.issues 不在界面展示（B5 决定，G1 只承诺 /units 最小语义层；
+    // 原预留的 data.loadNoteBad 死 key 已随该决定删除，理由见 DataView.vue 头注）。
+    act: {
+      label: '打标 {n} 个单元为 {label}',
+      clear: '清除 {n} 个单元的标签',
+    },
+  },
+
   issue: {
     whereEdge: '边 {src} → {dst}',
     whereNode: '节点 {node}',
@@ -51,7 +108,7 @@ export const dict = {
   },
 
   canvas: {
-    openModel: '打开模型…',
+    openModel: '打开文件…',
     connectPick: '连线模式:点击起点节点',
     connectFrom: '连线模式:从 "{src}" 出发,点击目标节点;点击空白处取消',
     exitConnect: '退出连线',
@@ -105,6 +162,8 @@ export const dict = {
   about: {
     title: '关于',
     tagline: '在浏览器里查看并手术式编辑 NIR（脉冲网络交换格式）模型。',
+    // 产品副标题（品牌统一：Spike Vis 双格式定位一句话）
+    subtitle: '浏览器里的神经数据工具：NIR 模型编辑 + NWB 放电打标',
     version: '版本 1.1.0',
     details: '功能与支持的节点类型',
     featureFiles: '支持 .nir / .h5 / .hdf5 / .json 格式，可拖拽上传',
@@ -119,6 +178,35 @@ export const dict = {
     catGraph: '子图',
     nirHome: 'NIR 项目主页',
     nirSpec: 'NIR 序列化规范',
+    // 致谢与许可（B5）：声明原文保留英文（法律文本不翻译），标题与说明双语
+    licenses: '致谢与许可',
+    licenseIntro: '本应用读取 HDF5/NWB 文件使用 h5wasm（美国国家标准与技术研究院 NIST 开发，内嵌 HDF5 库）。以下为许可声明原文；h5wasm 以未修改形态使用。',
+    licenseSource: '来源：h5wasm {version}，{url}（声明原文取自其 LICENSE.txt，未作改动）',
+    licenseNist: 'h5wasm — NIST 开发软件声明（原文）',
+    licenseHdf5: 'HDF5 库 — 版权声明与许可条款（原文）',
+  },
+
+  // 帮助弹窗（品牌统一轮新增）：通用段 = 两种模式一句话 + 自动识别一句 + 隐私说明；
+  // 模式段按当前 mode 二选一显示（editor / data），键组织方式与 about 一致
+  help: {
+    title: '帮助',
+    commonTitle: '两种模式',
+    modeEditor: '编辑器模式：在浏览器里打开并手术式编辑 NIR（脉冲网络交换格式）模型。',
+    modeData: '数据打标模式：打开本地 NWB 放电数据，给单元打 good / mua / noise 标签。',
+    autoRoute: '打开文件会自动识别类型并选择对应视图：.nir / .json 进编辑器，.nwb 进数据打标，.h5 / .hdf5 与未知类型按文件内容识别。',
+    privacy: '隐私：文件只在你的浏览器里处理，不上传。',
+    editorTitle: '编辑器模式',
+    editorFiles: '打开 / 保存：菜单"打开文件…"自动识别类型（.nir / .h5 / .hdf5 / .json 都能打开）；"导出 .nir"保存（校验通过才允许导出）；"导出 JSON"仅供查看、不可往返。',
+    editorCanvas: '画布编辑：右键空白处新建节点；连线模式或右键"从此节点连线"连线；Ctrl+点选多个节点后右键"编成一组"；右键节点"通道剪枝"；Delete 删除选中；Ctrl+Z / Ctrl+Shift+Z 撤销重做。',
+    editorLanguage: '双语切换：菜单里点 English / 中文 即时切换界面语言。',
+    dataTitle: '数据打标模式',
+    dataOpen: '打开本地 NWB：菜单"打开文件…"或把文件拖进来都会自动识别类型（.nwb 直接进打标，.h5 / .hdf5 按内容识别）；上限 500 MB、2000 个单元，超限报错打不开。',
+    dataSync: '列表与光栅同滚动：左侧单元列表与右侧放电光栅同步定位，点单元看放电、打标。',
+    dataHotkeys: '快捷键打标：1 = good，2 = mua，3 = noise，0 = 清除标签。',
+    dataNext: 'N = 跳到下一个未打标单元。',
+    dataTimeWindow: '时间窗：在光栅上拖拽选时间窗，双击复位。',
+    dataExport: '导出：打包 phy 兼容会话包 zip（10 个文件），可在 phy / SpikeInterface 打开。',
+    dataUndo: '撤销重做：Ctrl+Z / Ctrl+Shift+Z（菜单里也有"撤销打标 / 重做打标"）。',
   },
 
   newNode: {
@@ -246,6 +334,8 @@ export const dict = {
     exportedJson: '已导出 {name}(仅供查看,不能作为 .nir 读回)',
     invalidFile: '请拖拽有效的文件',
     parseFailed: '文件解析失败',
+    // 自动识别轮：嗅探路由的文件 NIR 也读不开时的统一报错（任务书定名）
+    unrecognizedFile: '无法识别的文件类型',
     boxDisconnectTitle: '此操作会断开图',
     boxDisconnectBody: '{warnings}。仍要执行"{label}"吗?',
     boxConfirmProceed: '仍要执行',

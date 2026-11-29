@@ -1,7 +1,7 @@
 /**
  * 往返测试：读 -> 写 -> 再读，逐节点逐字段（含 dtype）深度相等；
  * "原文件读出"与"重写文件读出"也深度相等。
- * 写出的文件放到 test/output/ 供 tools/run_cross_checks.py 用官方 nir 库对数。
+ * 写出的文件放到 test/output/ 供 test/run_cross_checks.py 用官方 nir 库对数。
  */
 
 import { describe, it } from 'node:test';

@@ -12,7 +12,7 @@
 '1.0.6'。对数要求内容相等,所以这里在写出后用 h5py 把 /version 改回 '1.0.6',
 并在报告里写明这一处与官方写路径的差别(仅测试参考文件,不涉及官方库行为)。
 
-用法:.venv-nir/bin/python tools/reference_edit.py
+用法:.venv/bin/python test/reference_edit.py
 """
 
 import os

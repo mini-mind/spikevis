@@ -2,15 +2,17 @@
   <!-- el-config-provider:Element Plus 内置文案的 locale 跟随界面语言切换 -->
   <el-config-provider :locale="elLocale">
     <div id="app">
-      <!-- 功能菜单 -->
+      <!-- 功能菜单（两种模式共用，按 mode 出条目） -->
       <FunctionMenu
+        :mode="mode"
         :has-doc="!!doc"
-        :can-undo="canUndo"
-        :can-redo="canRedo"
-        :undo-label="undoLabel"
-        :redo-label="redoLabel"
+        :has-data-file="!!dataLabelState.hasFile"
+        :can-undo="mode === 'data' ? dataLabelState.canUndo : canUndo"
+        :can-redo="mode === 'data' ? dataLabelState.canRedo : canRedo"
+        :undo-label="mode === 'data' ? dataLabelState.undoLabel : undoLabel"
+        :redo-label="mode === 'data' ? dataLabelState.redoLabel : redoLabel"
         :connect-mode="connectMode"
-        @file-drop="handleFileDrop"
+        @open-file="openFileAuto"
         @show-about="showAbout"
         @export-nir="handleExport"
         @export-json="handleExportJson"
@@ -18,8 +20,28 @@
         @undo="undo"
         @redo="redo"
         @toggle-connect="toggleConnectMode"
+        @to-data="mode = 'data'"
+        @to-editor="mode = 'editor'"
+        @export-data="handleExportData"
+        @show-help="showHelp"
       />
 
+      <!-- 数据打标视图（mode='data'；KeepAlive 保活，切回编辑器不丢会话；
+           request-open：空态"打开文件…"按钮选中的原始 File 交 App 统一路由） -->
+      <KeepAlive>
+        <DataView v-if="mode === 'data'" ref="dataViewRef" @label-state="handleDataLabelState" @request-open="openFileAuto" />
+      </KeepAlive>
+
+      <!-- 编辑器树（mode='editor'）：B5 双树保活收尾（B2 偏离 1）。
+           原先 v-if 每次互切都卸载重建整棵编辑器树；改为 v-show 常驻保活后，
+           画布视口（缩放/平移）与组件内部状态在切模式期间原地保留，文档状态
+           （doc/viewData/validation 等）本就在 App 层 refs，切换天然不丢。
+           等效保活的取舍：design-UX §4.1 倾向 KeepAlive，但编辑器树是 App.vue
+           模板的多根片段（浮层+画布+侧栏+对话框共用大量 App 层状态），抽成单组件
+           再挂 KeepAlive 需要穿几十个 props/事件，风险远大于收益；v-show 同样
+           不卸载组件（DOM 常驻、仅 display 切换），保活语义等价。两棵树同时常驻
+           DOM 的内存代价与 KeepAlive 缓存方案相同。 -->
+      <div v-show="mode === 'editor'" class="editor-tree">
       <!-- 顶部浮层:状态条 / 校验问题清单 / 子图面包屑统一收进一个居中限宽容器,
            内部按行排列,任何窗口宽度下都互不重叠、不被左上角菜单按钮压住 -->
       <div class="top-overlay">
@@ -64,8 +86,7 @@
           @node-select="handleNodeSelect"
           @node-deselect="handleNodeDeselect"
           @selection-change="handleSelectionChange"
-          @file-drop="handleFileDrop"
-          @open-file="loadFile"
+          @request-open="openFileAuto"
           @action="handleCanvasAction"
           ref="networkCanvasRef"
         />
@@ -102,12 +123,21 @@
         :visible="aboutDialogVisible"
         @close="aboutDialogVisible = false"
       />
+      </div>
+
+      <!-- 帮助对话框（两种模式都可用；放 editor-tree 外面，数据模式下不被 v-show 隐藏；
+           按 mode 显示对应模式段 + 通用段） -->
+      <HelpDialog
+        :visible="helpDialogVisible"
+        :mode="mode"
+        @close="helpDialogVisible = false"
+      />
     </div>
   </el-config-provider>
 </template>
 
 <script>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import enLocale from 'element-plus/es/locale/lang/en'
@@ -115,12 +145,17 @@ import NetworkCanvas from './components/NetworkCanvas.vue'
 import ModelSidebar from './components/ModelSidebar.vue'
 import FunctionMenu from './components/FunctionMenu.vue'
 import AboutDialog from './components/AboutDialog.vue'
+import HelpDialog from './components/HelpDialog.vue'
 import NewNodeDialog from './components/NewNodeDialog.vue'
 import PruneDialog from './components/PruneDialog.vue'
 import SubgraphBar from './components/SubgraphBar.vue'
+import DataView from './components/data/DataView.vue'
 import { createHistory, suggestGroupName, suggestNodeName, graphAt } from './core/nir/index.js'
 import { applyEditAction } from './io/editorActions.js'
-import { exportNirDocument, exportViewJson, buildViewDataAt, clampViewPath } from './io/nirIO.js'
+import { exportNirDocument, exportViewJson, buildViewDataAt, clampViewPath, openNirFile } from './io/nirIO.js'
+import { loadJsonModel } from './io/jsonLoader.js'
+import { ROUTE_DATA, ROUTE_SNIFF, resolveTarget } from './io/fileRouter.js'
+import { sniffFileHdf5 } from './nwb/sniff.js'
 import { validateDocument, changedNodeNames, changedNamesAt } from './core/nir/validate.js'
 import { t, tv, tvError, tLabel, locale } from './i18n/index.js'
 
@@ -131,14 +166,35 @@ export default {
     ModelSidebar,
     FunctionMenu,
     AboutDialog,
+    HelpDialog,
     NewNodeDialog,
     PruneDialog,
-    SubgraphBar
+    SubgraphBar,
+    DataView
   },
   setup() {
     const networkCanvasRef = ref(null)
 
+    // ---- 顶层模式（design-UX §1.4：'editor' | 'data' 双模式互切，不引路由）----
+    // 完整的菜单/i18n/主题整合在 B5；B2 只做能切换、能打开文件的最小壳。
+    const mode = ref('editor')
+    const dataViewRef = ref(null)
+    // 数据打标视图的撤销/重做入口状态（DataView 的 labelStore 经 label-state 事件上报；
+    // 编辑器的 canUndo/undoLabel 来自它自己的 history，菜单 props 按 mode 切换数据源）
+    const dataLabelState = ref({ canUndo: false, canRedo: false, undoLabel: '', redoLabel: '' })
+    const handleDataLabelState = (state) => {
+      dataLabelState.value = state
+    }
+    // 菜单"导出打标结果"：交给数据视图（确认框、组装、下载都在 DataView.exportLabels）
+    const handleExportData = () => {
+      if (dataViewRef.value && typeof dataViewRef.value.exportLabels === 'function') {
+        dataViewRef.value.exportLabels()
+      }
+    }
+
     const aboutDialogVisible = ref(false)
+    // 帮助弹窗（品牌统一轮新增）：两种模式共用一个弹窗，内容按当前 mode 分段
+    const helpDialogVisible = ref(false)
     const newNodeDialogVisible = ref(false)
     // 通道剪枝对话框:{ visible, name }
     const pruneDialog = ref({ visible: false, name: '' })
@@ -360,7 +416,12 @@ export default {
       }
     }
 
+    // 撤销/重做按 mode 分派：数据模式走打标历史（labelStore），编辑器走文档历史
     const undo = () => {
+      if (mode.value === 'data') {
+        if (dataViewRef.value) dataViewRef.value.undoLabelAction()
+        return
+      }
       const prev = history.undo()
       if (!prev) {
         ElMessage.info(t('msg.noUndo'))
@@ -371,6 +432,10 @@ export default {
     }
 
     const redo = () => {
+      if (mode.value === 'data') {
+        if (dataViewRef.value) dataViewRef.value.redoLabelAction()
+        return
+      }
       const next = history.redo()
       if (!next) {
         ElMessage.info(t('msg.noRedo'))
@@ -387,10 +452,45 @@ export default {
       await dispatch({ kind: 'removeNodes', path: [...viewPath.value], names })
     }
 
-    // 全局快捷键:输入框聚焦时不触发
+    // 全局快捷键:输入框聚焦时不触发;按 mode 分派（design-UX §4.1 键盘冲突对策）
+    // 数据打标模式：1/2/3 打标、0 清除、N 下一个未打标、Ctrl+Z/Ctrl+Shift+Z 撤销重做
+    // （design-UX §2.5/§2.6；编辑器的 Delete/连线逻辑在数据模式不挂）
+    const DATA_MODE_KEYS = {
+      1: (dv) => dv.applyLabel('good'),
+      2: (dv) => dv.applyLabel('mua'),
+      3: (dv) => dv.applyLabel('noise'),
+      0: (dv) => dv.clearSelectedLabels(),
+      n: (dv) => dv.gotoNextUnlabeled(),
+      N: (dv) => dv.gotoNextUnlabeled(),
+    }
     const handleKeydown = (event) => {
       const el = document.activeElement
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
+        return
+      }
+      if (mode.value === 'data') {
+        const dv = dataViewRef.value
+        if (!dv) return
+        if (event.ctrlKey || event.metaKey) {
+          if (event.key.toLowerCase() === 'z') {
+            event.preventDefault()
+            if (event.shiftKey) {
+              dv.redoLabelAction()
+            } else {
+              dv.undoLabelAction()
+            }
+          }
+          return // 其余组合键不抢
+        }
+        if (event.altKey || event.repeat) return
+        const act = DATA_MODE_KEYS[event.key]
+        if (act) {
+          event.preventDefault()
+          act(dv)
+        }
+        return
+      }
+      if (mode.value !== 'editor') {
         return
       }
       if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -410,8 +510,16 @@ export default {
         undo()
       }
     }
-    onMounted(() => window.addEventListener('keydown', handleKeydown))
-    onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+    onMounted(() => {
+      window.addEventListener('keydown', handleKeydown)
+      window.addEventListener('dragover', handleWindowDragOver)
+      window.addEventListener('drop', handleWindowDrop)
+    })
+    onUnmounted(() => {
+      window.removeEventListener('keydown', handleKeydown)
+      window.removeEventListener('dragover', handleWindowDragOver)
+      window.removeEventListener('drop', handleWindowDrop)
+    })
 
     // 处理节点选择
     const handleNodeSelect = (node) => {
@@ -550,7 +658,8 @@ export default {
       connectMode.value = !connectMode.value
     }
 
-    // 处理文件拖拽/选择(NetworkCanvas 与 FunctionMenu 都走这里)
+    // 编辑器侧载入的落地(原来由菜单/画布解析后 emit fileDrop 走这里;
+    // 自动识别轮起改为 openFileAuto 的 editor 分支直接调用,行为不变)
     const handleFileDrop = ({ file, data }) => {
       if (!data || !data.view) {
         ElMessage.error(t('msg.emptyParse'))
@@ -573,10 +682,65 @@ export default {
       ElMessage.success(t('msg.loaded', { name: fileName.value, nodes: s.nodeCount, edges: s.edgeCount, note: typeNote }))
     }
 
-    const loadFile = () => {
-      if (networkCanvasRef.value) {
-        networkCanvasRef.value.openFileBrowser()
+    // ---- 统一打开入口（自动识别轮）：任意入口（菜单"打开文件…"、编辑器/数据
+    // 视图的空态按钮、拖进任一视图）选中的原始 File 都到这里：先按类型路由决定
+    // 目标 mode，切过去，再走该模式现有的加载路径（不重写加载器）。
+    // 路由规则是纯函数（src/io/fileRouter.js）：.nwb->data；.nir/.json->editor；
+    // .h5/.hdf5/未知扩展名先内容嗅探（src/nwb/sniff.js，worker 里 h5wasm 查
+    // /units 或 /general 组），带 NWB 结构走 data，否则按 NIR 试 editor。
+    const routingFile = ref(false) // 路由+加载防重入（连点/连拖只处理第一个）
+    const openFileAuto = async (file) => {
+      if (!file || routingFile.value) return
+      routingFile.value = true
+      try {
+        let { target, bySniff } = resolveTarget(file.name)
+        if (target === ROUTE_SNIFF) {
+          const sniff = await sniffFileHdf5(file)
+          ;({ target, bySniff } = resolveTarget(file.name, sniff))
+        }
+        if (target === ROUTE_DATA) {
+          // 数据打标视图：先切 mode，再交 DataView.openFile（守卫/打点/报错都在既有路径）
+          mode.value = 'data'
+          await nextTick() // KeepAlive 里 v-if 的 DataView 要等一拍才有 ref
+          const dv = dataViewRef.value
+          if (!dv || typeof dv.openFile !== 'function') {
+            ElMessage.error(t('msg.parseFailed'))
+            return
+          }
+          await dv.openFile(file)
+        } else {
+          // 编辑器视图：.json 走旧版只读查看，其余（.nir 与嗅探判来的）按 NIR 读入
+          mode.value = 'editor'
+          try {
+            const lower = file.name.toLowerCase()
+            const data = lower.endsWith('.json') && !bySniff
+              ? loadJsonModel(await file.text(), file.name)
+              : await openNirFile(file)
+            handleFileDrop({ file, data })
+          } catch (error) {
+            console.error('文件解析失败:', error)
+            // 扩展名点明是 .nir/.json 的沿用原有"解析失败"文案；嗅探路由来的
+            // （NWB 试过不行/不是 HDF5，NIR 也读不开）报"无法识别的文件类型"
+            ElMessage.error(bySniff ? t('msg.unrecognizedFile') : (error.message || t('msg.parseFailed')))
+          }
+        }
+      } finally {
+        routingFile.value = false
       }
+    }
+
+    // 拖拽统一路由：拖进任一视图（编辑器空态/已载模型画布/数据空态/已打开数据）
+    // 都在这里拦下，按同一套规则选路。旧版组件级 drop 各自为政且"已载模型后拖
+    // 文件到画布"会触发浏览器默认行为（页面跳走），窗口级拦截顺带修掉该问题。
+    const dragHasFiles = (e) => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'))
+    const handleWindowDragOver = (e) => {
+      if (dragHasFiles(e)) e.preventDefault() // 允许 drop（浏览器默认不允许）
+    }
+    const handleWindowDrop = (e) => {
+      if (!dragHasFiles(e)) return
+      e.preventDefault()
+      const f = e.dataTransfer.files && e.dataTransfer.files[0]
+      if (f) openFileAuto(f)
     }
 
     // 导出 .nir:必须先过校验(官方库默认读回时会做类型推断,不通过的文件读不回来)
@@ -630,9 +794,20 @@ export default {
       aboutDialogVisible.value = true
     }
 
+    const showHelp = () => {
+      helpDialogVisible.value = true
+    }
+
     return {
       networkCanvasRef,
+      mode,
+      dataViewRef,
+      dataLabelState,
+      handleDataLabelState,
+      openFileAuto,
+      handleExportData,
       aboutDialogVisible,
+      helpDialogVisible,
       newNodeDialogVisible,
       pruneDialog,
       doc,
@@ -655,6 +830,12 @@ export default {
       statusCounts,
       issueNodeNames,
       issueEdgeKeys,
+      // B5 补：这三个"当前层"映射 computed 一直没进 return 清单（B2 notes 记录的
+      // 预存问题），模板里取到的是 undefined、画布的脏标记/问题标红走 props 默认值；
+      // 补上后编辑器画布的已修改/校验问题高亮恢复设计行为。
+      changedNamesLocal,
+      issueNodeNamesLocal,
+      issueEdgeKeysLocal,
       selectedNodeIssues,
       viewPath,
       viewKey,
@@ -668,12 +849,12 @@ export default {
       handleCreateNode,
       onPruneConfirm,
       toggleConnectMode,
-      loadFile,
       handleExport,
       handleExportJson,
       undo,
       redo,
       showAbout,
+      showHelp,
       t
     }
   }

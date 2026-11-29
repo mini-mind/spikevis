@@ -1,19 +1,18 @@
 {
-  "name": "nir-visualizer",
+  "name": "spikevis",
   "version": "1.1.0",
-  "description": "NIR模型可视化工具",
+  "description": "浏览器里的神经数据工具：NIR 模型编辑 + NWB 放电打标",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test && .venv-nir/bin/python tools/run_e2e_check.py && .venv-nir/bin/python tools/run_cross_checks.py && .venv-nir/bin/python tools/run_prune_group_checks.py && .venv-nir/bin/python tools/run_subgraph_checks.py",
+    "test": "node --test && .venv/bin/python test/run_e2e_check.py && .venv/bin/python test/run_cross_checks.py && .venv/bin/python test/run_prune_group_checks.py && .venv/bin/python test/run_subgraph_checks.py",
     "test:node": "node --test",
-    "test:edit": "node --test test/e2e_edit.test.mjs && .venv-nir/bin/python tools/run_e2e_check.py",
-    "test:cross": ".venv-nir/bin/python tools/run_cross_checks.py",
-    "test:prune-group": "node --test test/prune.test.mjs test/grouping.test.mjs test/prune_group_e2e.test.mjs && .venv-nir/bin/python tools/run_prune_group_checks.py",
-    "test:subgraph": "node --test test/subgraph_edit.test.mjs && .venv-nir/bin/python tools/run_subgraph_checks.py",
-    "gen:fixtures": ".venv-nir/bin/python tools/gen_all_types_nir.py && .venv-nir/bin/python tools/gen_shape_expectations.py"
+    "test:edit": "node --test test/e2e_edit.test.mjs && .venv/bin/python test/run_e2e_check.py",
+    "test:cross": ".venv/bin/python test/run_cross_checks.py",
+    "test:prune-group": "node --test test/prune.test.mjs test/grouping.test.mjs test/prune_group_e2e.test.mjs && .venv/bin/python test/run_prune_group_checks.py",
+    "test:subgraph": "node --test test/subgraph_edit.test.mjs && .venv/bin/python test/run_subgraph_checks.py"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.1.0",

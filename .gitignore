@@ -24,8 +24,8 @@ Thumbs.db
 .env.local
 .env.*.local
 
-# Python venv for nir cross-checks
-.venv-nir/
+# Python venv (uv 管理，见 pyproject.toml)
+.venv/
 
 # Test outputs (roundtrip files, negative-control mutants)
 test/output/
@@ -34,4 +34,7 @@ test/output/
 /private/
 
 # Public directory (if not intended for version control)
-# /public/
+# /public/data/
+
+# 本地数据与生成脚本（不入库）
+data/
