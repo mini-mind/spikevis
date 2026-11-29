@@ -1,7 +1,7 @@
 /**
  * store-only ZIP 写入器（CONSOLIDATION 裁定三 2026-11-28 修订：不引入 fflate，自写零依赖实现）。
  *
- * 范围（G1 导出物 < 10MB，全部够用）：
+ * 范围（phy 会话包通常 < 10MB，全部够用）：
  *  - 无压缩（method 0 = store），本地文件头 + 中央目录 + EOCD 三段式；
  *  - CRC32（IEEE 802.3，反射多项式 0xEDB88320）；
  *  - 文件名一律 UTF-8 编码（通用标志位 bit 11 置位）；

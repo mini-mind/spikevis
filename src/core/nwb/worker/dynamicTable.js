@@ -48,7 +48,7 @@ function parseColumn(file, tablePath, keys, col, issues, addIssue) {
     return { name: col, kind: 'missing', dtype: null, data: null, shape: [], message: 'colnames 列出但数据集不存在' };
   }
   if (!isDataset(ds)) {
-    return { name: col, kind: 'unsupported', dtype: null, data: null, shape: [], message: '组型列（如 waveform），G1 不解析' };
+    return { name: col, kind: 'unsupported', dtype: null, data: null, shape: [], message: '组型列（如 waveform）暂不解析' };
   }
 
   const meta = ds.metadata;
@@ -98,7 +98,7 @@ function parseColumn(file, tablePath, keys, col, issues, addIssue) {
     return {
       name: col, kind: 'ragged-unsupported', dtype: null, data: null, shape,
       totalLength: perRow.length > 0 ? offsets[perRow.length] : 0, perRow, offsets,
-      message: 'ragged 列本体非一维数值（字符串/多维），G1 不读数据本体',
+      message: 'ragged 列本体非一维数值（字符串/多维），不读数据本体',
     };
   }
 
@@ -119,7 +119,7 @@ function parseColumn(file, tablePath, keys, col, issues, addIssue) {
 
   // ---- 引用 dtype 列：不读值（h5wasm 返回 Reference/RegionReference）----
   if (meta.type === H5T_CLASS.REFERENCE) {
-    addIssue(col, 'reference', '引用 dtype 列，G1 不解引用');
+    addIssue(col, 'reference', '引用 dtype 列，暂不解引用');
     return { name: col, kind: 'reference', dtype: null, data: null, shape, message: '(引用列)' };
   }
 
@@ -267,7 +267,7 @@ export function readDynamicTable(file, tablePath) {
 }
 
 /**
- * units 表解析（§3.2）：G1 只认约定路径下同时存在 spike_times 与 spike_times_index，
+ * units 表解析：只认约定路径下同时存在 spike_times 与 spike_times_index，
  * 否则报 no-units / no-index（不猜）。返回快照带 spikeOffsets（Int32Array(n+1)）。
  */
 export function readUnitsTable(file, tablePath = '/units') {

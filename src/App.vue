@@ -2,21 +2,23 @@
   <!-- el-config-provider:Element Plus 内置文案的 locale 跟随界面语言切换 -->
   <el-config-provider :locale="elLocale">
     <div id="app">
-      <!-- 顶栏（Q2）：左区 = 汉堡菜单（FunctionMenu，恰四条）+ 品牌按钮（回主页）；
-           右区 = route 工具区（ROUTE_TOOLBARS 查表）+ 打开/语言/文档（常驻）。
+      <!-- 顶栏：左区 = 品牌按钮（回主页，汉堡菜单已删）；
+           右区 = route 工具区（ROUTE_TOOLBARS 查表，开头挂"由 ONNX 转换"来源徽标）
+           + 打开/语言/文档（常驻）。
            undo/redo 不进顶栏：三线撤销重做走全局快捷键（keydown 按 route 分派）。 -->
       <AppTopBar
+        ref="topBarRef"
         :route="route"
         :has-doc="!!doc"
         :has-data-file="!!currentLabelState.hasFile"
         :connect-mode="connectMode"
+        :onnx-source="sourceOnnx"
         @open-file="openFileAuto"
         @switch-route="route = $event"
         @show-docs="showDocs"
-        @new-node="newNodeDialogVisible = true"
+        @new-node="openNewNodeDialog(null)"
         @toggle-connect="toggleConnectMode"
         @export-nir="handleExport"
-        @export-json="handleExportJson"
         @export-data="handleExportData"
       />
 
@@ -53,24 +55,30 @@
            不卸载组件（DOM 常驻、仅 display 切换），保活语义等价。两棵树同时常驻
            DOM 的内存代价与 KeepAlive 缓存方案相同。 -->
       <div v-show="!activeView" class="editor-tree">
-      <!-- 顶部浮层:状态条 / 校验问题清单 / 子图面包屑统一收进一个居中限宽容器,
-           内部按行排列,任何窗口宽度下都互不重叠、不被左上角菜单按钮压住 -->
+      <!-- 顶部浮层:校验问题清单 / 子图面包屑统一收进一个居中限宽容器,
+           内部按行排列,任何窗口宽度下都互不重叠。原顶部状态条（一致/已修改、校验结论、
+           节点边数、快捷键提示）按用户裁定整块删除——打开文件后的常驻通知没有价值,
+           来源标注迁到顶栏编辑器工具区的徽标 -->
       <div class="top-overlay">
-        <!-- 顶部状态条 -->
-        <div v-if="hasModel" class="status-bar">
-          <span :class="modified ? 'status-modified' : 'status-clean'">
-            {{ modified ? t('status.modified') : t('status.clean') }}
-          </span>
-          <span :class="validation && validation.ok ? 'status-ok' : 'status-bad'">
-            {{ validationText }}
-          </span>
-          <span>{{ statusCounts }}</span>
-          <!-- 来源标注（P4 ONNX 导入轮）：文档由 ONNX 模型转换而来时显示 -->
-          <span v-if="sourceOnnx" class="status-source">{{ t('status.onnxSource') }}</span>
-          <span class="status-hint">{{ t('status.hint') }}</span>
+        <!-- Ctrl+F 节点搜索条：输入实时高亮名字含关键词的节点，Enter 选中首个
+             匹配并居中；Esc 关闭。输入框内自处理键位（全局守卫对聚焦的 input 不触发） -->
+        <div v-if="nodeSearchVisible" class="node-search">
+          <Search :size="14" :stroke-width="2" class="node-search-icon" />
+          <input
+            ref="nodeSearchInputRef"
+            v-model="nodeSearchQuery"
+            class="node-search-input"
+            :placeholder="t('canvas.searchPlaceholder')"
+            @input="onSearchInput"
+            @keydown.enter.prevent="onSearchEnter"
+            @keydown.esc.stop.prevent="closeNodeSearch"
+            @keydown.stop
+          />
+          <span class="node-search-count">{{ t('canvas.searchMatches', { n: nodeSearchMatches.length }) }}</span>
         </div>
 
-        <!-- 校验未过时的具体问题清单(紧跟状态条下方,一眼看到每个原因) -->
+        <!-- 校验未过时的具体问题清单(浮层第一行,一眼看到每个原因;actionable 明细,
+             与状态条不同,保留) -->
         <div v-if="hasModel && validation && !validation.ok" class="issue-list">
           <div v-for="(issue, i) in validation.issues" :key="i" class="issue-entry">
             <span class="issue-where">{{ issueWhere(issue) }}</span>
@@ -78,7 +86,7 @@
           </div>
         </div>
 
-        <!-- 子图导航条:进入子图后显示层级面包屑与返回按钮(状态条正下方的第二行) -->
+        <!-- 子图导航条:进入子图后显示层级面包屑与返回按钮(问题清单下方的第二行) -->
         <SubgraphBar
           :path="viewPath"
           @navigate="navigateTo"
@@ -131,7 +139,7 @@
         @confirm="onPruneConfirm"
       />
 
-      <!-- ONNX 导入对话框（P4 交付物 B）：选项 + 支持范围 + 转换失败内联展示；
+      <!-- ONNX 导入对话框：选项 + 支持范围 + 转换失败内联展示；
            确认后 convertOnnxToNir -> handleFileDrop 进编辑器管线（与 .nir 同路径） -->
       <OnnxImportDialog
         :visible="onnxDialogVisible"
@@ -141,12 +149,12 @@
         @confirm="onOnnxImportConfirm"
       />
 
-      <!-- 关于对话框已并入 DocsDialog 的"关于与许可"标签（Q2，原 editor-tree 内挂载的
+      <!-- 文档弹窗 DocsDialog 的"关于与许可"标签承载关于页内容（原关于弹窗挂在编辑器树内,
            AboutDialog 随组件删除而消失——v-show 隐藏浮层的预存 bug 一并消灭） -->
       </div>
       </div>
 
-      <!-- 文档弹窗（Q2）：六标签（快速上手 / EEG / NWB / NIR 编辑器 / ONNX 导入 / 关于与许可）；
+      <!-- 文档弹窗：六标签（快速上手 / EEG / NWB / NIR 编辑器 / ONNX 导入 / 关于与许可）；
            挂 App.vue 顶层（editor-tree 外），打开时默认激活 App 按当前 route 算好的标签 -->
       <DocsDialog
         :visible="docsVisible"
@@ -162,6 +170,7 @@ import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import enLocale from 'element-plus/es/locale/lang/en'
+import { Search } from 'lucide-vue-next'
 import NetworkCanvas from './components/NetworkCanvas.vue'
 import ModelSidebar from './components/ModelSidebar.vue'
 import AppTopBar from './components/AppTopBar.vue'
@@ -175,33 +184,66 @@ import EegView from './components/eeg/EegView.vue'
 import HomeView from './components/home/HomeView.vue'
 import { createHistory, suggestGroupName, suggestNodeName, graphAt } from './core/nir/index.js'
 import { applyEditAction } from './io/editorActions.js'
-import { exportNirDocument, exportViewJson, buildViewDataAt, clampViewPath, openNirFile, computeTypes, buildViewData } from './io/nirIO.js'
-import { loadJsonModel } from './io/jsonLoader.js'
+import { exportNirDocument, buildViewDataAt, clampViewPath, openNirFile, computeTypes, buildViewData } from './io/nirIO.js'
 import { onnxErrorLines } from './io/onnxImport.js'
 import { parseOnnxModel, convertOnnxToNir } from './core/onnx/index.js'
 import { ROUTE_HOME, ROUTE_EDITOR, ROUTE_NWB, ROUTE_EDF, ROUTE_SNIFF, resolveTarget } from './io/fileRouter.js'
+import { GLOBAL_KEYS, ROUTE_KEYS, REPEATABLE_ACTIONS, keyComboCandidates } from './io/keymaps.js'
 import { sniffFileHdf5 } from './core/nwb/sniff.js'
 import { validateDocument, changedNodeNames, changedNamesAt } from './core/nir/validate.js'
 import { t, tv, tvError, tLabel, locale } from './i18n/index.js'
 
-// NWB 数据线的全局键位表（design-UX §2.5/§2.6）：1/2/3 打标、0 清除、N/n 下一个未打标。
-// 键 -> 页壳方法调用；页壳实例由 nwbKeydown 的 route 分派传入（表本身无状态，模块级常量）。
-const NWB_KEYMAP = {
-  1: (dv) => dv.applyLabel('good'),
-  2: (dv) => dv.applyLabel('mua'),
-  3: (dv) => dv.applyLabel('noise'),
-  0: (dv) => dv.clearSelectedLabels(),
-  n: (dv) => dv.gotoNextUnlabeled(),
-  N: (dv) => dv.gotoNextUnlabeled(),
+// 复制节点 -> 新建节点载荷的反推表：通道类节点从哪个字段读通道数
+// （shapePayloadOf 用；Linear/Affine/Conv 从 weight 维度反推，池化从 kernel_size 反推）
+const CHANNEL_SHAPE_FIELD = {
+  LIF: 'tau', LI: 'tau', IF: 'r', I: 'r',
+  CubaLIF: 'tau_syn', CubaLI: 'tau_syn',
+  Scale: 'scale', Threshold: 'threshold', Delay: 'delay',
 }
 
-// EDF 数据线的全局键位表（P4 任务书）：1/2/3 在光标处插入事件、0 删光标附近最近事件。
-// 键 -> 页壳方法调用；页壳实例由 edfKeydown 的 route 分派传入（表本身无状态，模块级常量）。
-const EDF_KEYMAP = {
-  1: (dv) => dv.insertEvent('artifact'),
-  2: (dv) => dv.insertEvent('spike'),
-  3: (dv) => dv.insertEvent('mark'),
-  0: (dv) => dv.removeNearestEvent(),
+/**
+ * 核心层节点记录 -> 新建节点动作的形状载荷（编辑器复制/粘贴用）。
+ * 返回 { shape } / { inSize, outSize } / { kernel } / {} （Flatten）或
+ * null（NIRGraph 等不可经新建管线复制的类型——粘贴会跳过）。
+ * 权重/参数数据不随复制走：粘贴出的节点用新建管线的缺省参数（与新建节点对话框同口径）。
+ */
+function shapePayloadOf(rec) {
+  const type = rec.type
+  const fieldDims = (key) => {
+    const f = rec.fields ? rec.fields[key] : null
+    return f && Array.isArray(f.shape) ? f.shape.map(Number) : null
+  }
+  const fieldNums = (key) => {
+    const f = rec.fields ? rec.fields[key] : null
+    return f && f.data ? Array.from(f.data, (x) => Number(x)) : null
+  }
+  if (type === 'Input' || type === 'Output') {
+    const dims = fieldNums('shape')
+    return dims && dims.length > 0 && dims.every((n) => Number.isInteger(n) && n > 0) ? { shape: dims } : null
+  }
+  if (type in CHANNEL_SHAPE_FIELD) {
+    const dims = fieldDims(CHANNEL_SHAPE_FIELD[type])
+    return dims && dims[0] > 0 ? { shape: [dims[0]] } : null
+  }
+  if (type === 'Linear' || type === 'Affine') {
+    const dims = fieldDims('weight')
+    return dims && dims.length >= 2 ? { inSize: dims[1], outSize: dims[0] } : null
+  }
+  if (type === 'Conv1d') {
+    const dims = fieldDims('weight')
+    return dims && dims.length >= 3 ? { inSize: dims[1], outSize: dims[0], kernel: dims[2] } : null
+  }
+  if (type === 'Conv2d') {
+    const dims = fieldDims('weight')
+    return dims && dims.length >= 4 ? { inSize: dims[1], outSize: dims[0], kernel: dims[3] } : null
+  }
+  if (type === 'SumPool2d' || type === 'AvgPool2d') {
+    const ks = fieldNums('kernel_size')
+    const k = ks && ks[0] > 0 ? ks[0] : 2
+    return { kernel: k }
+  }
+  if (type === 'Flatten') return {}
+  return null
 }
 
 export default {
@@ -221,6 +263,8 @@ export default {
   },
   setup() {
     const networkCanvasRef = ref(null)
+    // 顶栏实例引用：Ctrl+O 经它触发顶栏隐藏 input 的文件选择（openFileFromTopBar）
+    const topBarRef = ref(null)
 
     // ---- 顶层 route（design-UX §1.4 双模式互切、不引路由；route 泛化轮改名）----
     // 取值 = fileRouter.js 的 route 常量：'home'（主页，Q3 起冷启动落这里）|
@@ -230,7 +274,7 @@ export default {
     // 当前数据线页壳实例（route 泛化轮由 dataViewRef 改名：哪条线在前景就是哪条线的
     // 页壳；openFile / exportLabels 等统一入口方法经此转发，见下方 ROUTE_CONFIGS 注释）
     const activeViewRef = ref(null)
-    // 数据线 label-state 分槽（P5 UX 债修复）：每条数据线一个槽（route -> 状态）。
+    // 数据线 label-state 分槽：每条数据线一个槽（route -> 状态）。
     // 两条线共用一个槽时，切视图瞬间菜单读数会短暂显示别线的撤销状态；分槽后
     // 菜单按当前 route 只读本线槽，页壳又在 onActivated 时重发一次当前状态
     // （NwbView/EegView），切回视图读数立即正确。
@@ -259,7 +303,7 @@ export default {
       }
     }
 
-    // 文档弹窗（Q2，替代原帮助/关于两个弹窗）：docsVisible 控制开关，
+    // 文档弹窗：docsVisible 控制开关，
     // docsDefaultTab 记打开时默认激活的标签（按当时的 route 从映射表算，editor->NIR、
     // nwb->NWB、edf->EEG、home->快速上手）
     const DOCS_TAB_BY_ROUTE = {
@@ -277,9 +321,9 @@ export default {
     const newNodeDialogVisible = ref(false)
     // 通道剪枝对话框:{ visible, name }
     const pruneDialog = ref({ visible: false, name: '' })
-    // ONNX 导入（P4 交付物 B）：pending = { graph, fileName }（parseOnnxModel 成功后挂起，
+    // ONNX 导入：pending = { graph, fileName }（parseOnnxModel 成功后挂起，
     // 用户在对话框确认才转换）；error = 转换失败对象（对话框内联展示）；sourceOnnx =
-    // 编辑器状态条"由 ONNX 转换"来源标注
+    // 顶栏编辑器工具区"由 ONNX 转换"来源徽标
     const onnxPending = ref(null)
     const onnxDialogVisible = ref(false)
     const onnxError = ref(null)
@@ -378,30 +422,18 @@ export default {
     }
 
     const hasModel = computed(() => !!viewData.value)
-    const modified = computed(() => !!doc.value && doc.value !== originalDoc.value)
     const canUndo = computed(() => !!doc.value && history.canUndo())
     const canRedo = computed(() => !!doc.value && history.canRedo())
-    // 历史栈标签是结构化对象 { label, code, params }:菜单/提示用它按当前语言显示
+    // 历史栈标签是结构化对象 { label, code, params }：提示用它按当前语言显示
     const undoLabel = computed(() => history.lastLabel())
     const redoLabel = computed(() => history.nextRedoLabel())
 
-    const validationText = computed(() => {
-      if (!validation.value) return t('status.unvalidated')
-      if (validation.value.ok) return t('status.validated')
-      const n = validation.value.issues.length
-      return t('status.invalid', { n })
-    })
     // 问题清单里的定位标签:边 / 节点 / 整体
     const issueWhere = (issue) => {
       if (issue.edge) return t('issue.whereEdge', { src: issue.edge[0], dst: issue.edge[1] })
       if (issue.path) return t('issue.whereNode', { node: issue.path })
       return t('issue.whereModel')
     }
-    const statusCounts = computed(() => {
-      if (!viewData.value) return ''
-      const s = viewData.value.summary
-      return t('status.counts', { nodes: s.nodeCount, edges: s.edgeCount })
-    })
 
     // 画布标红:有 path 的 issue 标节点,type-mismatch 的边标边
     const issueNodeNames = computed(() => {
@@ -545,80 +577,270 @@ export default {
       await dispatch({ kind: 'removeNodes', path: [...viewPath.value], names })
     }
 
-    // ---- 各 route 的全局快捷键适配（design-UX §4.1 键盘冲突对策；route 泛化轮：
-    //      每线一个 keydown(event) 适配收进 ROUTE_CONFIGS，handleKeydown 只做公共守卫 + 查表）----
-    // 编辑器线：Delete/Backspace 删除选中、Ctrl+Z/Ctrl+Shift+Z 撤销重做
-    const editorKeydown = (event) => {
-      if (event.key === 'Delete' || event.key === 'Backspace') {
-        if (selectedIds.value.length > 0 && doc.value) {
-          event.preventDefault()
-          removeSelectedNodes()
-        }
-        return
+    // ---- 全局快捷键统一分派：键位与语义 id 的单一事实源在
+    //      src/io/keymaps.js（KEY_GROUPS/ROUTE_KEYS/GLOBAL_KEYS），这里只做守卫 +
+    //      组合键查表（全局优先、再查当前 route）+ 按语义 id 分派到既有函数。----
+    // 守卫顺序：IME 合成期 -> 输入控件聚焦 -> Element Plus 弹窗打开
+    // （整段让位：Esc 关弹窗由弹窗自己处理，其余键不抢弹窗内焦点）。接管的组合键
+    // 一律 preventDefault（Ctrl+S 不弹浏览器保存、Ctrl+F 不弹查找、Ctrl+D 不弹书签）。
+    const isDialogOpen = () => {
+      if (typeof document === 'undefined') return false
+      const overlays = document.querySelectorAll('.el-overlay')
+      for (const o of overlays) {
+        if (o.style && o.style.display === 'none') continue
+        return true
       }
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') {
-        return
-      }
-      event.preventDefault()
-      if (event.shiftKey) {
-        redo()
-      } else {
-        undo()
-      }
-    }
-    // NWB 线：1/2/3 打标、0 清除、N 下一个未打标、Ctrl+Z/Ctrl+Shift+Z 撤销重做
-    // （design-UX §2.5/§2.6；编辑器的 Delete/连线逻辑在 nwb route 下不挂）
-    const nwbKeydown = (event) => {
-      const dv = activeViewRef.value
-      if (!dv) return
-      if (event.ctrlKey || event.metaKey) {
-        if (event.key.toLowerCase() === 'z') {
-          event.preventDefault()
-          if (event.shiftKey) {
-            dv.redoLabelAction()
-          } else {
-            dv.undoLabelAction()
-          }
-        }
-        return // 其余组合键不抢
-      }
-      if (event.altKey || event.repeat) return
-      const act = NWB_KEYMAP[event.key]
-      if (act) {
-        event.preventDefault()
-        act(dv)
-      }
-    }
-    // EDF 线：1/2/3 光标处插入事件、0 删光标附近最近事件、Ctrl+Z/Ctrl+Shift+Z 撤销重做
-    // （P4 任务书；EEG 没有逐通道打标语义，NWB 的 N 键在此线不存在）
-    const edfKeydown = (event) => {
-      const dv = activeViewRef.value
-      if (!dv) return
-      if (event.ctrlKey || event.metaKey) {
-        if (event.key.toLowerCase() === 'z') {
-          event.preventDefault()
-          if (event.shiftKey) {
-            dv.redoEventAction()
-          } else {
-            dv.undoEventAction()
-          }
-        }
-        return // 其余组合键不抢
-      }
-      if (event.altKey || event.repeat) return
-      const act = EDF_KEYMAP[event.key]
-      if (act) {
-        event.preventDefault()
-        act(dv)
-      }
+      return false
     }
     const handleKeydown = (event) => {
+      if (event.isComposing) return // IME 合成期不触发快捷键
       const el = document.activeElement
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) {
         return
       }
-      const keydown = routeConfig.value && routeConfig.value.keydown
-      if (keydown) keydown(event)
+      if (isDialogOpen()) return
+      const routeKeys = ROUTE_KEYS[route.value] || null
+      let actionId = null
+      for (const combo of keyComboCandidates(event)) {
+        actionId = GLOBAL_KEYS[combo] || (routeKeys ? routeKeys[combo] : null) || null
+        if (actionId) break
+      }
+      if (!actionId) return
+      event.preventDefault()
+      // 非连续动作不跟随按键自动重复（旧版 1/2/3 打标不连发的行为保留）
+      if (event.repeat && !REPEATABLE_ACTIONS.has(actionId)) return
+      runAction(actionId)
+    }
+
+    // 分派小工具：编辑器画布方法 / 当前数据线页壳方法（不存在时静默跳过）
+    const canvasMethod = (name, ...args) => {
+      const c = networkCanvasRef.value
+      if (c && typeof c[name] === 'function') return c[name](...args)
+      return undefined
+    }
+    const viewMethod = (name, ...args) => {
+      const dv = activeViewRef.value
+      if (dv && typeof dv[name] === 'function') return dv[name](...args)
+      return undefined
+    }
+
+    // 文档弹窗（? 键入口）：固定定位到"快速上手"标签（快捷键总表所在）
+    const openDocsQuick = () => {
+      docsDefaultTab.value = 'quick'
+      docsVisible.value = true
+    }
+
+    // Ctrl+O：触发顶栏隐藏 input 的文件选择（与顶栏"打开文件…"同一管线）
+    const openFileFromTopBar = () => {
+      if (topBarRef.value && typeof topBarRef.value.openFileBrowser === 'function') {
+        topBarRef.value.openFileBrowser()
+      }
+    }
+
+    // Ctrl+S：当前视图导出——editor 导出 .nir；nwb/edf 导出打标/标注结果；home 无动作
+    const exportCurrentView = () => {
+      const cfg = routeConfig.value
+      if (cfg && typeof cfg.exportCurrent === 'function') cfg.exportCurrent()
+    }
+
+    // Esc 分层：弹窗打开时上面整段让位（弹窗自己关）；否则恢复 route 内 Esc 语义——
+    // 编辑器：先退连线模式，再关右键菜单；数据线/主页无既有 Esc 语义。
+    const escapeRoute = () => {
+      if (route.value !== ROUTE_EDITOR) return
+      if (connectMode.value) {
+        connectMode.value = false
+        return
+      }
+      canvasMethod('closeContextMenu')
+    }
+
+    // 语义 id -> 动作（分派表；id 全集见 keymaps.js 的 ACTION_IDS，测试锁定）
+    const runAction = (actionId) => {
+      switch (actionId) {
+        // 全局
+        case 'global.docs': openDocsQuick(); break
+        case 'global.openFile': openFileFromTopBar(); break
+        case 'global.export': exportCurrentView(); break
+        case 'global.escape': escapeRoute(); break
+        // 撤销/重做（三线通用；home 线没有 history，undo/redo 兜底不动）
+        case 'history.undo': undo(); break
+        case 'history.redo': redo(); break
+        // 编辑器画布
+        case 'editor.zoomIn': canvasMethod('zoomStep', 1.25); break
+        case 'editor.zoomOut': canvasMethod('zoomStep', 1 / 1.25); break
+        case 'editor.zoomReset': canvasMethod('zoomReset'); break
+        case 'editor.fitAll': canvasMethod('fitAll'); break
+        case 'editor.fitSelection': canvasMethod('fitSelection'); break
+        case 'editor.selectAll': canvasMethod('selectAllNodes'); break
+        case 'editor.search': openNodeSearch(); break
+        // 编辑器文档编辑
+        case 'editor.copy': copySelectedNodes(); break
+        case 'editor.paste': pasteNodes(); break
+        case 'editor.duplicate': duplicateSelectedNodes(); break
+        case 'editor.deleteSelection': removeSelectedNodes(); break
+        case 'editor.editSelected': editSelectedNode(); break
+        case 'editor.newNode': openNewNodeDialog(null); break
+        // NWB 打标
+        case 'nwb.labelGood': viewMethod('applyLabel', 'good'); break
+        case 'nwb.labelMua': viewMethod('applyLabel', 'mua'); break
+        case 'nwb.labelNoise': viewMethod('applyLabel', 'noise'); break
+        case 'nwb.clearLabels': viewMethod('clearSelectedLabels'); break
+        case 'nwb.nextUnlabeled': viewMethod('gotoNextUnlabeled'); break
+        case 'nwb.unitPrev': viewMethod('navigateUnits', -1); break
+        case 'nwb.unitNext': viewMethod('navigateUnits', 1); break
+        case 'nwb.pagePrev': viewMethod('pageRaster', -1); break
+        case 'nwb.pageNext': viewMethod('pageRaster', 1); break
+        // EEG 波形
+        case 'edf.insertArtifact': viewMethod('insertEvent', 'artifact'); break
+        case 'edf.insertSpike': viewMethod('insertEvent', 'spike'); break
+        case 'edf.insertMark': viewMethod('insertEvent', 'mark'); break
+        case 'edf.removeNearest': viewMethod('removeNearestEvent'); break
+        case 'edf.scrollLeft': viewMethod('scrollWindow', -1); break
+        case 'edf.scrollRight': viewMethod('scrollWindow', 1); break
+        case 'edf.pagePrev': viewMethod('pagePrev'); break
+        case 'edf.pageNext': viewMethod('pageNext'); break
+        case 'edf.windowNarrow': viewMethod('windowNarrow'); break
+        case 'edf.windowWiden': viewMethod('windowWiden'); break
+        default: break // 白名单外不动作（理论不可达：查表只产白名单 id）
+      }
+    }
+
+    // ---- 编辑器快捷键的文档级动作（内部剪贴板 / Enter 编辑 / 就地新建）----
+    // 复制当前层选中的节点 + 选中节点之间的内部边（子图节点跳过——新建节点管线
+    // 造不出子图）；形状参数按核心层字段反推（与新建节点对话框同口径），权重数据
+    // 不随复制走；粘贴落在当前所在层，位置整组 +24px 错开防重叠。
+    const editorClipboard = ref(null)
+    /** 复制当前选中；返回是否真的捕获到了内容（Ctrl+D 依此决定要不要粘贴） */
+    const copySelectedNodes = () => {
+      if (!doc.value) return false
+      const names = [...selectedIds.value]
+      let graph
+      try {
+        graph = graphAt(doc.value, viewPath.value)
+      } catch (e) {
+        return false
+      }
+      const positions = names.length > 0 ? canvasMethod('getPositionsOf', names) : null
+      const nodesClip = []
+      for (const name of names) {
+        const rec = graph.children ? graph.children[name] : null
+        if (!rec) continue
+        const payload = shapePayloadOf(rec)
+        if (payload === null) continue
+        nodesClip.push({ name, type: rec.type, payload, pos: positions ? positions[name] || null : null })
+      }
+      if (nodesClip.length === 0) {
+        ElMessage.info(t('canvas.copyNothing'))
+        return false
+      }
+      const nameSet = new Set(nodesClip.map((n) => n.name))
+      const pairs = graph.edgePairs || []
+      const edgesClip = pairs.filter(([a, b]) => nameSet.has(a) && nameSet.has(b)).map(([a, b]) => [a, b])
+      editorClipboard.value = { nodes: nodesClip, edges: edgesClip, pasteCount: 0 }
+      ElMessage.success(t('canvas.copied', { n: nodesClip.length }))
+      return true
+    }
+    const pasteNodes = () => {
+      const clip = editorClipboard.value
+      if (!clip) {
+        ElMessage.info(t('canvas.pasteEmpty'))
+        return
+      }
+      if (!doc.value) {
+        ElMessage.warning(t('msg.loadFirst'))
+        return
+      }
+      let graph
+      try {
+        graph = graphAt(doc.value, viewPath.value)
+      } catch (e) {
+        return
+      }
+      const taken = new Set(Object.keys(graph.children || {}))
+      const nameMap = {}
+      clip.pasteCount += 1 // 第 n 次粘贴偏移 24n px：多次粘贴互相错开
+      const offset = 24 * clip.pasteCount
+      const actions = []
+      for (const node of clip.nodes) {
+        const base = node.type === 'Input' ? 'input' : node.type === 'Output' ? 'output' : node.type.toLowerCase()
+        let candidate = base
+        let i = 1
+        while (taken.has(candidate)) candidate = `${base}_${i++}`
+        taken.add(candidate)
+        nameMap[node.name] = candidate
+        if (node.pos && networkCanvasRef.value) {
+          networkCanvasRef.value.stagePosition(candidate, node.pos.x + offset, node.pos.y + offset)
+        }
+        actions.push({ kind: 'addNode', path: [...viewPath.value], type: node.type, name: candidate, ...node.payload })
+      }
+      for (const [a, b] of clip.edges) {
+        actions.push({ kind: 'connect', path: [...viewPath.value], src: nameMap[a], dst: nameMap[b] })
+      }
+      if (actions.length === 0) return
+      let d = doc.value
+      let last = null
+      try {
+        for (const action of actions) {
+          last = applyEditAction(d, action)
+          d = last.doc
+        }
+      } catch (error) {
+        ElMessage.error(tvError(error))
+        return
+      }
+      // 粘贴整组合并为一条历史：一次 Ctrl+Z 回滚整组粘贴
+      const count = clip.nodes.length
+      history.commit(d, { label: `粘贴 ${count} 个节点`, code: 'act.pasteNodes', params: { n: count } })
+      refreshView(d)
+      ElMessage.success(t('msg.done', { label: t('act.pasteNodes', { n: count }) }))
+    }
+    const duplicateSelectedNodes = () => {
+      // 没有选中时不粘贴旧剪贴板（复制失败直接返回）
+      if (!copySelectedNodes()) return
+      pasteNodes()
+    }
+    // Enter：编辑选中节点（打开/聚焦侧栏；多选取首个）
+    const editSelectedNode = () => {
+      if (!viewData.value || selectedIds.value.length === 0) return
+      const node = viewData.value.nodes[selectedIds.value[0]] || null
+      if (!node) return
+      selectedNode.value = node
+      sidebarVisible.value = true
+    }
+    // 就地新建节点：双击空白画布传点击处画布坐标，节点落该坐标（N 键/顶栏按钮 = 自动摆放）
+    const pendingNodePos = ref(null)
+    const openNewNodeDialog = (pos) => {
+      pendingNodePos.value = pos
+      newNodeDialogVisible.value = true
+    }
+    // ---- Ctrl+F 节点搜索条（top-overlay 轻量浮层）：输入实时高亮匹配节点，
+    //      Enter 选中首个匹配并居中；Esc 在输入框内自处理关闭（全局守卫不触发）----
+    const nodeSearchVisible = ref(false)
+    const nodeSearchQuery = ref('')
+    const nodeSearchMatches = ref([])
+    const nodeSearchInputRef = ref(null)
+    const openNodeSearch = () => {
+      if (!hasModel.value) return
+      nodeSearchVisible.value = true
+      nextTick(() => {
+        if (nodeSearchInputRef.value) nodeSearchInputRef.value.focus()
+      })
+    }
+    const onSearchInput = () => {
+      const canvas = networkCanvasRef.value
+      if (!canvas) return
+      nodeSearchMatches.value = canvas.searchNodes(nodeSearchQuery.value)
+      canvas.highlightNodes(nodeSearchMatches.value)
+    }
+    const onSearchEnter = () => {
+      if (nodeSearchMatches.value.length === 0) return
+      canvasMethod('focusNode', nodeSearchMatches.value[0])
+      closeNodeSearch()
+    }
+    const closeNodeSearch = () => {
+      nodeSearchVisible.value = false
+      nodeSearchQuery.value = ''
+      nodeSearchMatches.value = []
     }
     onMounted(() => {
       window.addEventListener('keydown', handleKeydown)
@@ -698,7 +920,11 @@ export default {
           connectMode.value = false
           break
         case 'request-add-node':
-          newNodeDialogVisible.value = true
+          openNewNodeDialog(null)
+          break
+        case 'request-add-node-at':
+          // 双击画布空白：就地新建，节点落点击处（画布坐标）
+          openNewNodeDialog({ x: Number(action.x) || 0, y: Number(action.y) || 0 })
           break
         case 'request-prune':
           if (!doc.value) {
@@ -749,6 +975,12 @@ export default {
       }
       const withName = { kind: 'addNode', ...payload, path: [...viewPath.value] }
       if (!withName.name) withName.name = suggestNodeName(doc.value, viewPath.value, payload.type)
+      // 双击空白新建：把点击处画布坐标预写进画布位置存储（差量更新时 pickPositions
+      // 优先取会话位置，新节点就落在点击处）
+      if (pendingNodePos.value && networkCanvasRef.value) {
+        networkCanvasRef.value.stagePosition(withName.name, pendingNodePos.value.x, pendingNodePos.value.y)
+      }
+      pendingNodePos.value = null
       newNodeDialogVisible.value = false
       dispatch(withName)
     }
@@ -783,6 +1015,8 @@ export default {
       sidebarVisible.value = false
       viewPath.value = [] // 换了文件:回到根层
       loadSeq.value += 1 // 换了文件:画布整体重排
+      pendingNodePos.value = null
+      closeNodeSearch() // 换了文件:搜索条连同高亮一并收起
       history.reset(data.doc || null)
       refreshView(data.doc || null)
       const s = data.view.summary
@@ -794,29 +1028,28 @@ export default {
 
     // ---- 各 route 的文件装载适配（route 泛化轮：每线的装载路径收进 ROUTE_CONFIGS
     //      的 openFile 条目，openFileAuto 只做路由裁决 + 查表分派，不重写加载器）----
-    // 编辑器线：.json 走旧版只读查看，.onnx 走导入对话框（parse -> 选项 -> convert），
-    // 其余（.nir 与嗅探判来的）按 NIR 读入
+    // 编辑器线：.onnx 走导入对话框（parse -> 选项 -> convert），其余（.nir 与嗅探
+    // 判来的）按 NIR 读入。json 扩展名
+    // 不在 fileRouter 定向路由表里，拖入后走嗅探兜底 -> 非 HDF5 进本线按 NIR 试读，
+    // 读不开统一报"无法识别的文件类型"，不再进编辑器。
     const openEditorFile = async (file, { bySniff } = {}) => {
       route.value = ROUTE_EDITOR
       if (file.name.toLowerCase().endsWith('.onnx') && !bySniff) {
         return openOnnxFile(file)
       }
-      sourceOnnx.value = false // 载入 .nir/.json：清除"由 ONNX 转换"来源标注
+      sourceOnnx.value = false // 载入 .nir：清除"由 ONNX 转换"来源徽标
       try {
-        const lower = file.name.toLowerCase()
-        const data = lower.endsWith('.json') && !bySniff
-          ? loadJsonModel(await file.text(), file.name)
-          : await openNirFile(file)
+        const data = await openNirFile(file)
         handleFileDrop({ file, data })
       } catch (error) {
         console.error('文件解析失败:', error)
-        // 扩展名点明是 .nir/.json 的沿用原有"解析失败"文案；嗅探路由来的
+        // 本线入口直接选中的 .nir 沿用原有"解析失败"文案；嗅探路由来的
         // （NWB 试过不行/不是 HDF5，NIR 也读不开）报"无法识别的文件类型"
         ElMessage.error(bySniff ? t('msg.unrecognizedFile') : (error.message || t('msg.parseFailed')))
       }
     }
 
-    // ---- ONNX 导入（P4 交付物 B）：parse -> 对话框 -> convert -> 编辑器管线 ----
+    // ---- ONNX 导入：parse -> 对话框 -> convert -> 编辑器管线 ----
     // 解析阶段失败（not-onnx/bad-proto 等）弹结构化错误框；转换阶段失败
     // （unsupported-ops 等）留在对话框内联展示，用户可改选项重试或取消（取消不载入）。
     const openOnnxFile = async (file) => {
@@ -843,7 +1076,7 @@ export default {
         onnxDialogVisible.value = false
         // 进编辑器既有管线（与 .nir 同路径）：handleFileDrop 负责装载 + 成功提示
         handleFileDrop({ file: null, data: { doc, view, types, typeCheckOk: ok, typeCheckError: error, fileName: pending.fileName } })
-        sourceOnnx.value = true // 状态条标注来源
+        sourceOnnx.value = true // 顶栏来源徽标点亮
       } catch (e) {
         console.error('ONNX 转换失败:', e)
         onnxError.value = e instanceof Error ? e : new Error(String(e)) // 对话框内联展示，保持打开
@@ -884,16 +1117,18 @@ export default {
     //   1) src/io/fileRouter.js 的 EXTENSION_ROUTES 加一行（嗅探类格式在 routeBySniff 加判定）；
     //   2) 新页壳组件（src/components/<线名>/；页壳统一契约：openFile(file) 打开本线
     //      文件、exportLabels() 导出；撤销/重做动作由下面各线 history 适配闭包指定）；
-    //   3) 本表加一个条目，AppTopBar 的 ROUTE_TOOLBARS 与 DocsDialog 各加一个条目组。
+    //   3) 本表加一个条目，AppTopBar 的 ROUTE_TOOLBARS 与 DocsDialog 各加一个条目组；
+    //      键位另在 src/io/keymaps.js 的 KEY_GROUPS 加该 route 的组合键组。
     // 不新增任何硬编码 route 分支。editor 线刻意不抽页壳组件（App.vue 模板内嵌片段，
     // 见模板 B5 注释），view 为空；undo/redo/快捷键/文件装载的每线差异全部收在本表。
-    // home 线（Q3）：只有页壳（HomeView），无历史/快捷键/装载——主页不接文件、不参与路由。
+    // home 线：只有页壳（HomeView），无历史/快捷键/装载——主页不接文件、不参与路由。
+    // exportCurrent：Ctrl+S 的每线导出适配；home 线无动作（null）。
     const ROUTE_CONFIGS = {
       [ROUTE_HOME]: {
         view: HomeView,
         viewListeners: {},
         history: null,
-        keydown: null,
+        exportCurrent: null,
         openFile: null,
       },
       [ROUTE_EDITOR]: {
@@ -910,7 +1145,7 @@ export default {
             redoLabel: redoLabel.value,
           }),
         },
-        keydown: editorKeydown,
+        exportCurrent: () => handleExport(),
         openFile: openEditorFile,
       },
       [ROUTE_NWB]: {
@@ -928,11 +1163,11 @@ export default {
             redoLabel: dataLabelStates[ROUTE_NWB].redoLabel,
           }),
         },
-        keydown: nwbKeydown,
+        exportCurrent: () => handleExportData(),
         openFile: openNwbFile,
       },
-      // EDF 线（P4）：页壳事件与历史适配与 NWB 线同构（EegView 上报同一 label-state
-      // 形状，写入 EDF 线自己的槽；读数来自 eventStore），键位表 EDF_KEYMAP、装载走 openEdfFile
+      // EDF 线：页壳事件与历史适配与 NWB 线同构（EegView 上报同一 label-state
+      // 形状，写入 EDF 线自己的槽；读数来自 eventStore），键位在 keymaps.js 的 edf 组
       [ROUTE_EDF]: {
         view: EegView,
         viewListeners: { 'label-state': handleEegLabelState },
@@ -946,7 +1181,7 @@ export default {
             redoLabel: dataLabelStates[ROUTE_EDF].redoLabel,
           }),
         },
-        keydown: edfKeydown,
+        exportCurrent: () => handleExportData(),
         openFile: openEdfFile,
       },
     }
@@ -971,12 +1206,13 @@ export default {
     }
 
     // ---- 统一打开入口（自动识别轮；route 泛化轮：装载按 ROUTE_CONFIGS 查表）----
-    // 任意入口（菜单"打开文件…"、编辑器/数据视图的空态按钮、拖进任一视图）选中的
+    // 任意入口（顶栏"打开文件…"、编辑器/数据视图的空态按钮、拖进任一视图）选中的
     // 原始 File 都到这里：先按类型路由决定目标 route，再查配置表走该线的装载路径
     // （每线实现见 ROUTE_CONFIGS.*.openFile）。路由规则是纯函数（src/io/fileRouter.js）：
-    // .nwb->nwb；.nir/.json->editor；.edf/.bdf/.rec->edf；.h5/.hdf5/未知扩展名先内容
-    // 嗅探（src/core/nwb/sniff.js，worker 里 h5wasm 查 /units 或 /general 组），
-    // 带 NWB 结构走 nwb，否则按 NIR 试 editor。
+    // .nwb->nwb；.nir->editor；.edf/.bdf/.rec->edf；.onnx->editor；.h5/.hdf5/未知扩展名
+    // 先内容嗅探（src/core/nwb/sniff.js，worker 里 h5wasm 查 /units 或 /general 组），
+    // 带 NWB 结构走 nwb，否则按 NIR 试 editor（.json 与其他未支持扩展名同样走嗅探
+    // 兜底：非 HDF5 进 editor 试读失败后报"无法识别的文件类型"）。
     const routingFile = ref(false) // 路由+加载防重入（连点/连拖只处理第一个）
     const openFileAuto = async (file) => {
       if (!file || routingFile.value) return
@@ -1031,7 +1267,7 @@ export default {
       }
       try {
         const blob = await exportNirDocument(doc.value)
-        const base = (fileName.value || 'model.nir').replace(/\.(nir|json)$/i, '')
+        const base = (fileName.value || 'model.nir').replace(/\.nir$/i, '')
         const link = document.createElement('a')
         link.download = `${base}_exported.nir`
         link.href = URL.createObjectURL(blob)
@@ -1044,32 +1280,18 @@ export default {
       }
     }
 
-    // 导出"仅查看用"JSON(明确标注不可往返)
-    const handleExportJson = () => {
-      if (!doc.value || !viewData.value) {
-        ElMessage.warning(t('msg.noExportJson'))
-        return
-      }
-      const blob = exportViewJson(doc.value, viewData.value, fileName.value)
-      const base = (fileName.value || 'model.nir').replace(/\.(nir|json)$/i, '')
-      const link = document.createElement('a')
-      link.download = `${base}_view.json`
-      link.href = URL.createObjectURL(blob)
-      link.click()
-      URL.revokeObjectURL(link.href)
-      ElMessage.success(t('msg.exportedJson', { name: `${base}_view.json` }))
-    }
-
-    const showAbout = () => {
-      aboutDialogVisible.value = true
-    }
-
-    const showHelp = () => {
-      helpDialogVisible.value = true
-    }
-
     return {
       networkCanvasRef,
+      topBarRef,
+      // 编辑器 Ctrl+F 搜索条与就地新建状态
+      nodeSearchVisible,
+      nodeSearchQuery,
+      nodeSearchMatches,
+      nodeSearchInputRef,
+      onSearchInput,
+      onSearchEnter,
+      closeNodeSearch,
+      Search,
       route,
       // route 分派产物：前景数据线页壳（含组件与监听）、页壳实例 ref
       activeView,
@@ -1098,10 +1320,7 @@ export default {
       connectMode,
       loadSeq,
       hasModel,
-      modified,
-      validationText,
       issueWhere,
-      statusCounts,
       issueNodeNames,
       issueEdgeKeys,
       // B5 补：这三个"当前层"映射 computed 一直没进 return 清单（B2 notes 记录的
@@ -1124,9 +1343,11 @@ export default {
       onPruneConfirm,
       toggleConnectMode,
       handleExport,
-      handleExportJson,
       undo,
       redo,
+      // tv 给问题清单模板用（缺了它校验未过时问题清单渲染会抛
+      // "_ctx.tv is not a function"，清单整块显示不出来）
+      tv,
       t
     }
   }
@@ -1168,10 +1389,10 @@ export default {
   height: 100%;
 }
 
-/* 顶部浮层容器:状态条/问题清单/面包屑按列排布,居中且限宽——
+/* 顶部浮层容器:问题清单/面包屑按列排布,居中且限宽——
  * fixed 定位不随 .app-main 让位,top 在顶栏(48px)之下再留 16px 间距;
  * 层级 1400 低于顶栏 1500,任何窗口宽度都不被顶栏遮挡。
- * 内容多时条内换行、容器内加行,高度自然增长。 */
+ * 内容多时容器内加行,高度自然增长。 */
 .top-overlay {
   position: fixed;
   top: 64px;
@@ -1185,65 +1406,46 @@ export default {
   max-width: min(960px, calc(100vw - 200px));
 }
 
-.status-bar {
+/* Ctrl+F 节点搜索条：top-overlay 内第一行的轻量浮层，输入即高亮 */
+.node-search {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 6px 16px;
+  gap: 8px;
+  padding: 6px 12px;
   background: var(--sv-bg-panel);
-  border: 1px solid var(--sv-border-strong);
+  border: 1px solid var(--sv-primary);
   border-radius: var(--sv-radius);
-  padding: 8px 16px;
-  font-size: 14px;
-  color: var(--sv-text-regular);
-  /* ComfyUI floating-panel 质感:顶缘 1px 高光 + 面板投影 */
-  box-shadow: var(--sv-inset-highlight), var(--sv-shadow-panel);
-  min-width: 0;
+  box-shadow: var(--sv-shadow-panel);
 }
 
-.status-bar > span {
+.node-search-icon {
+  flex: none;
+  color: var(--sv-text-secondary);
+}
+
+.node-search-input {
+  flex: 1 1 auto;
+  min-width: 240px;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--sv-text-primary);
+  font-family: var(--sv-font);
+  font-size: 14px;
+}
+
+.node-search-input::placeholder {
+  color: var(--sv-text-muted, var(--sv-text-secondary));
+}
+
+.node-search-count {
+  flex: none;
+  color: var(--sv-text-secondary);
+  font-size: 12px;
   white-space: nowrap;
 }
 
-/* 中英文提示较长:窄屏下收进无障碍折衷——直接隐藏(快捷键与右键能力仍在),
- * >=1380px 恢复显示,保证单行放得下、与校验文字不挤压 */
-@media (max-width: 1379px) {
-  .status-hint {
-    display: none;
-  }
-}
-
-.status-clean {
-  color: var(--sv-success-bright);
-}
-
-.status-modified {
-  color: var(--sv-warning-bright);
-  font-weight: 600;
-}
-
-.status-ok {
-  color: var(--sv-success-bright);
-}
-
-.status-bad {
-  color: var(--sv-danger);
-  font-weight: 600;
-}
-
-.status-hint {
-  color: var(--sv-text-secondary);
-  font-size: 14px;
-}
-
-/* 来源标注（P4 ONNX 导入轮）：文档由 ONNX 转换而来时的状态条补充说明 */
-.status-source {
-  color: var(--sv-primary-hover);
-  font-weight: 600;
-}
-
-/* 校验问题清单:top-overlay 容器内第二行,与状态条同宽,每条给定位标签 + 原因 */
+/* 校验问题清单:top-overlay 容器内第一行(仅校验未过时出现),每条给定位标签 + 原因 */
 .issue-list {
   max-height: 34vh;
   overflow-y: auto;

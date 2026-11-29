@@ -1,7 +1,8 @@
 <template>
-  <!-- 文档弹窗（Q2）：合并原 HelpDialog + AboutDialog；六个标签：
-       快速上手（通用说明 + 三线快捷键总表）/ EEG / NWB / NIR 编辑器 / ONNX 导入 / 关于与许可。
-       打开时默认激活 App 按当前 route 算好的 defaultTab。挂载在 App.vue 顶层（editor-tree 外）。 -->
+  <!-- 文档弹窗：六个标签：
+       快速上手（通用说明 + 按线分组的快捷键总表）/ EEG / NWB / NIR 编辑器 / ONNX 导入 / 关于与许可。
+       打开时默认激活 App 按当前 route 算好的 defaultTab。挂载在 App.vue 顶层（editor-tree 外）。
+       快捷键总表直接渲染 keymaps.js 的 KEY_GROUPS（全局 + 三线分组全集），与实际分派同源。 -->
   <el-dialog
     v-model="dialogVisible"
     :title="t('docs.title')"
@@ -21,22 +22,26 @@
         </ul>
 
         <h4>{{ t('docs.keysTitle') }}</h4>
-        <table class="keys-table">
-          <thead>
-            <tr>
-              <th>{{ t('docs.keysColKey') }}</th>
-              <th>{{ t('docs.keysColEeg') }}</th>
-              <th>{{ t('docs.keysColNwb') }}</th>
-              <th>{{ t('docs.keysColNir') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in keyRows" :key="row.key">
-              <td class="keys-key">{{ row.key }}</td>
-              <td v-for="(cell, i) in row.cells" :key="i">{{ cell ? t(cell) : '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <!-- 快捷键总表（按线分组的全集）：直接渲染 src/io/keymaps.js 的
+             KEY_GROUPS（键位的单一事实源），文案 key 走 ACTION_DESC_KEYS。
+             展示键帽经 displayCombo 规范化，与实际分派查表同源，不手抄。 -->
+        <div v-for="group in keyGroups" :key="group.id" class="keys-group">
+          <div class="keys-group-title">{{ t(group.titleKey) }}</div>
+          <table class="keys-table">
+            <thead>
+              <tr>
+                <th>{{ t('docs.keysColKey') }}</th>
+                <th>{{ t('docs.keysColAction') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in group.entries" :key="entry.combo">
+                <td class="keys-key">{{ entry.keysLabel }}</td>
+                <td>{{ t(entry.descKey) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </el-tab-pane>
 
       <!-- ② EEG：原帮助 EEG 段七条平铺 -->
@@ -71,7 +76,7 @@
         </ul>
       </el-tab-pane>
 
-      <!-- ⑥ 关于与许可：原 AboutDialog 全部内容（品牌 / 版本 / 外链 / 功能清单 / 许可原文） -->
+      <!-- ⑥ 关于与许可：品牌 / 版本 / 外链 / 功能清单 / 许可原文 -->
       <el-tab-pane name="about" :label="t('docs.tabAbout')">
         <div class="about-content">
           <div class="hero">
@@ -133,36 +138,36 @@
 
 <script>
 /**
- * DocsDialog：文档弹窗（Q2，替代并合并 HelpDialog + AboutDialog；两个旧组件已删除）。
- * 六标签内容：
- *  ① 快速上手：通用段（三种模式一句话 / 自动路由 / 隐私）+ 三线快捷键总表
- *     （一张表：行 = 按键，列 = EEG / NWB / NIR 编辑器；某线无该键语义写"—"）；
- *  ② EEG ③ NWB ④ NIR 编辑器：原 HelpDialog 的 ROUTE_HELP_SECTIONS 三段 itemKeys 平铺；
- *  ⑤ ONNX 导入：新增该线帮助条目；
- *  ⑥ 关于与许可：原 AboutDialog 的品牌区 / 版本 / 副标题 / tagline / NIR 外链 /
- *     功能与节点类型清单 + h5wasm NIST 与 HDF5 许可原文（义务文本一字不动，来自
+ * DocsDialog：文档弹窗（六标签）。
+ *  ① 快速上手：通用段（三种模式一句话 / 自动路由 / 隐私）+ 快捷键总表（按线分组的
+ *     全集：全局 / NIR 编辑器 / EEG / NWB 各一张小表，直接渲染 src/io/keymaps.js
+ *     的 KEY_GROUPS——键位的单一事实源在这里展示）；
+ *  ② EEG ③ NWB ④ NIR 编辑器 ⑤ ONNX 导入：各线操作说明；
+ *  ⑥ 关于与许可：品牌区 / 版本 / 副标题 / tagline / NIR 外链 / 功能与节点类型清单
+ *     + h5wasm NIST 与 HDF5 许可原文（义务文本一字不动，来自
  *     src/core/nwb/licenses.js，法律文本保留英文）。
- * 打开入口：顶栏"文档" -> App.showDocs()（docsVisible + docsDefaultTab）；
- * 打开时默认激活 defaultTab（App 按当前 route 算：editor->NIR、nwb->NWB、edf->EEG、
- * home->快速上手）。
+ * 打开入口：顶栏"文档" -> App.showDocs()（docsVisible + docsDefaultTab）；? 键直达
+ * 快速上手标签（App.openDocsQuick）。打开时默认激活 defaultTab（App 按当前 route
+ * 算：editor->NIR、nwb->NWB、edf->EEG、home->快速上手）。
  */
 import { t } from '../i18n/index.js'
 import { H5WASM_NIST_NOTICE, HDF5_COPYRIGHT_NOTICE, H5WASM_VERSION, H5WASM_SOURCE_URL } from '../core/nwb/licenses.js'
+import { KEY_GROUPS, ACTION_DESC_KEYS, displayCombo } from '../io/keymaps.js'
 
-// 三线快捷键总表：行 = 按键（语言中立，写死在组件里），列 = [EEG, NWB, NIR 编辑器]。
-// 值为该线语义的 i18n key；null = 该线没有这个键的语义，渲染为 "—"。
-// 语义对齐 App.vue 的 EDF_KEYMAP / NWB_KEYMAP 与编辑器 editorKeydown（Ctrl+Z/Ctrl+Shift+Z 三线通用）。
-const KEY_ROWS = [
-  { key: '1', cells: ['docs.keys1Eeg', 'docs.keys1Nwb', null] },
-  { key: '2', cells: ['docs.keys2Eeg', 'docs.keys2Nwb', null] },
-  { key: '3', cells: ['docs.keys3Eeg', 'docs.keys3Nwb', null] },
-  { key: '0', cells: ['docs.keys0Eeg', 'docs.keys0Nwb', null] },
-  { key: 'N', cells: [null, 'docs.keysNNwb', null] },
-  { key: 'Ctrl+Z', cells: ['docs.keysUndo', 'docs.keysUndo', 'docs.keysUndo'] },
-  { key: 'Ctrl+Shift+Z', cells: ['docs.keysRedo', 'docs.keysRedo', 'docs.keysRedo'] },
-]
+// 快捷键总表：直接从 keymaps.js 的 KEY_GROUPS 派生（键位单一事实源的展示面）。
+// 每组渲染一张小表：按键（displayCombo 规范化键帽）+ 功能（ACTION_DESC_KEYS 的 i18n key）。
+// 本组件不手抄任何键位——键位表改了这里自动跟着变（一致性由测试锁定）。
+const keyGroupRows = KEY_GROUPS.map((group) => ({
+  id: group.id,
+  titleKey: group.titleKey,
+  entries: Object.entries(group.combos).map(([combo, action]) => ({
+    combo,
+    keysLabel: displayCombo(combo),
+    descKey: ACTION_DESC_KEYS[action],
+  })),
+}))
 
-// 各线说明条目的 i18n key 清单（原 HelpDialog 的 ROUTE_HELP_SECTIONS itemKeys 平铺）
+// 各线说明条目的 i18n key 清单
 const EEG_ITEMS = ['docs.eegOpen', 'docs.eegNavigate', 'docs.eegLazy', 'docs.eegHotkeys', 'docs.eegEvents', 'docs.eegExport', 'docs.eegUndo']
 const NWB_ITEMS = ['docs.nwbOpen', 'docs.nwbSync', 'docs.nwbHotkeys', 'docs.nwbNext', 'docs.nwbTimeWindow', 'docs.nwbExport', 'docs.nwbUndo']
 const NIR_ITEMS = ['docs.nirFiles', 'docs.nirCanvas', 'docs.nirLanguage']
@@ -185,7 +190,7 @@ export default {
   data() {
     return {
       activeTab: 'quick',
-      keyRows: KEY_ROWS,
+      keyGroups: keyGroupRows,
       eegItems: EEG_ITEMS,
       nwbItems: NWB_ITEMS,
       nirItems: NIR_ITEMS,
@@ -265,7 +270,20 @@ export default {
   color: var(--sv-primary-hover);
 }
 
-/* 三线快捷键总表：紧凑网格，按键列等宽字体 */
+/* 快捷键总表：按线分组，组标题 + 每组一张紧凑表 */
+.keys-group {
+  margin-bottom: 12px;
+}
+
+.keys-group-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: var(--sv-text-secondary);
+  margin-bottom: 6px;
+}
+
+/* 快捷键总表：紧凑网格，按键列等宽字体 */
 .keys-table {
   width: 100%;
   border-collapse: collapse;
@@ -293,7 +311,7 @@ export default {
   white-space: nowrap;
 }
 
-/* ---- 关于与许可标签（原 AboutDialog 排版整体迁入）---- */
+/* ---- 关于与许可标签 ---- */
 .about-content {
   padding: 4px 0 0;
 }

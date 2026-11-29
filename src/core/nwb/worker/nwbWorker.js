@@ -1,11 +1,11 @@
 /**
- * NWB 读取 worker 入口（design-tech §2，G1 按 CONSOLIDATION 裁定二走 MEMFS 整读）。
+ * NWB 读取 worker 入口（MEMFS 整读：HDF5 句柄状态非线程安全，整读实现最简单可靠）。
  *
  * 职责：h5wasm 加载（await ready）、文件字节写入 Emscripten MEMFS 后以 'r' 打开、
  * 按 protocol.js 的 op 分派到 dynamicTable.js / nwbMeta.js 的纯函数、按 id 回包。
- * WORKERFS 挂载（openFile op）是 G2 预研项，G1 不实现（裁定二）。
+ * WORKERFS 挂载（openFile op）是预研项，未实现。
  *
- * 纪律：同一 worker 串行处理（HDF5 句柄非线程安全）；未知 op 直接报错（P48）；
+ * 纪律：同一 worker 串行处理（HDF5 句柄非线程安全）；未知 op 直接报错；
  * ragged 行区间的数据 buffer 走 transferable 回传（零拷贝）。
  */
 
@@ -166,7 +166,7 @@ let queue = Promise.resolve();
 workerScope.onmessage = (ev) => {
   const msg = ev.data;
   if (!isRequest(msg)) {
-    // 非协议形状的包：没有 id 可回，直接丢弃并打错（P48：不猜）
+    // 非协议形状的包：没有 id 可回，直接丢弃并打错（不猜）
     workerScope.postMessage({ ok: false, error: normalizeError(new NwbWorkerError(ERROR_CODES.WORKER_INTERNAL, `非法请求包：${JSON.stringify(msg)?.slice(0, 120)}`)) });
     return;
   }

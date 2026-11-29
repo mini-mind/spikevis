@@ -21,7 +21,10 @@
     </div>
 
     <!-- 网络图容器 -->
-    <div v-else ref="networkContainer" class="network-container"></div>
+    <div v-else ref="networkContainer" class="network-container">
+      <!-- 框选线框：必须走模板渲染（scoped 样式对 createElement 动态节点不生效） -->
+      <div v-if="boxRect" class="sv-box-select" :style="boxRectStyle"></div>
+    </div>
 
     <!-- 连线模式横幅 -->
     <div v-if="hasModel && connectMode" class="connect-banner">
@@ -292,11 +295,17 @@ export default {
     }
 
     // 初始布局稳定后:关物理引擎与层级布局,后续编辑不再整体重排;
-    // 先推开可能存在的重叠,再适配视图(带最小缩放下限),让载入后的图自动填满画布
+    // 先推开可能存在的重叠,再适配视图(带最小缩放下限),让载入后的图自动填满画布。
+    // 注意两步 setOptions 的顺序:vis-network 关层级布局时会把"开层级时备份的
+    // 物理选项"恢复回来(adaptAllOptionsForHierarchicalLayout 的 optionsBackup
+    // 机制;顶层 setOptions 里布局模块先于物理模块执行),同一次调用里传
+    // physics:{enabled:false} 会被备份恢复又打开(实测:物理一直没关掉,
+    // 粘贴/双击新建触发重模拟,整图漂移)。先关布局、再用布尔直通关物理。
     const freezeLayout = () => {
       if (!network.value || physicsFrozen.value) return
       physicsFrozen.value = true
-      network.value.setOptions({ physics: { enabled: false }, layout: { hierarchical: { enabled: false } } })
+      network.value.setOptions({ layout: { hierarchical: { enabled: false } } })
+      network.value.setOptions({ physics: false })
       resolveOverlaps()
       fitWithMinScale()
       capturePositions()
@@ -339,6 +348,17 @@ export default {
     let lastDownPoint = null
     // 空白拖拽框选 / 中键平移的会话状态(框选拦截在捕获阶段,vis 的空白拖拽默认是平移)
     let boxState = null
+    // 框选线框几何(响应式,走模板渲染——scoped 样式对 createElement 节点不生效)
+    const boxRect = ref(null)
+    const boxRectStyle = computed(() => boxRect.value
+      ? { left: boxRect.value.left + 'px', top: boxRect.value.top + 'px', width: boxRect.value.width + 'px', height: boxRect.value.height + 'px' }
+      : {})
+    // 右键拖平移的会话状态与 contextmenu 抑制(拖动全程 + 松手后短窗内,原生右键菜单
+    // 一律压掉;抑制挂在 window 捕获层——拖动出画布范围松手时事件不经过容器,容器级
+    // 监听拦不住浏览器自带菜单)
+    let rightPanState = null
+    let rightPanDragging = false
+    let suppressContextMenuUntil = 0
     let boundPointerEl = null
 
     // 画布内坐标(与 vis 的 pointer.DOM 同一坐标系):容器相对坐标 + hit test
@@ -352,29 +372,28 @@ export default {
 
     // 空白处按下左键:自己画选框(替换 vis 的默认平移);additive = Ctrl/Cmd 按住时在原选中上累加。
     // 位移极小的抬起按"点空白"处理,补上 vis tap 里的清除选中。
+    // 线框用响应式 boxRect 走模板渲染——createElement 动态节点不带 scoped 属性,样式永远不会命中。
     const startBoxSelect = (start, additive) => {
-      const el = networkContainer.value
-      const overlay = document.createElement('div')
-      overlay.className = 'sv-box-select'
-      el.appendChild(overlay)
-      boxState = { additive: !!additive, startX: start.x, startY: start.y, endX: start.x, endY: start.y, overlay }
+      boxState = { additive: !!additive, startX: start.x, startY: start.y, endX: start.x, endY: start.y }
+      boxRect.value = { left: start.x, top: start.y, width: 0, height: 0 }
       const onMove = (ev) => {
         if (!boxState) return
-        const rect = el.getBoundingClientRect()
+        const rect = networkContainer.value.getBoundingClientRect()
         boxState.endX = ev.clientX - rect.left
         boxState.endY = ev.clientY - rect.top
-        overlay.classList.add('active')
-        overlay.style.left = Math.min(boxState.startX, boxState.endX) + 'px'
-        overlay.style.top = Math.min(boxState.startY, boxState.endY) + 'px'
-        overlay.style.width = Math.abs(boxState.endX - boxState.startX) + 'px'
-        overlay.style.height = Math.abs(boxState.endY - boxState.startY) + 'px'
+        boxRect.value = {
+          left: Math.min(boxState.startX, boxState.endX),
+          top: Math.min(boxState.startY, boxState.endY),
+          width: Math.abs(boxState.endX - boxState.startX),
+          height: Math.abs(boxState.endY - boxState.startY),
+        }
       }
       const onUp = () => {
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
         const state = boxState
         boxState = null
-        overlay.remove()
+        boxRect.value = null
         if (!state || !network.value) return
         if (Math.abs(state.endX - state.startX) < 4 && Math.abs(state.endY - state.startY) < 4) {
           // 位移极小 = 空白处单击:清空选中
@@ -427,8 +446,8 @@ export default {
       window.addEventListener('pointerup', onUp)
     }
 
-    // 捕获阶段的画布 pointerdown:拦截空白左键(框选)与中键(平移),
-    // 其余(节点/边上的左键、右键菜单)原样交给 vis-network
+    // 捕获阶段的画布 pointerdown:拦截空白左键(框选)与中键(平移)与右键(拖动平移,
+    // 松手未拖动则照常弹右键菜单),其余(节点/边上的左键)原样交给 vis-network
     const onCanvasPointerDown = (e) => {
       if (!network.value) return
       if (e.button === 1) {
@@ -437,6 +456,55 @@ export default {
         e.preventDefault()
         e.stopPropagation()
         startMiddlePan(e)
+        return
+      }
+      if (e.button === 2) {
+        // 右键:按下瞬间即压掉一切菜单来源并自行接管(平台时机不一致——Linux/GTK
+        // 的 contextmenu 在"按下"就发,此时还不知道用户要不要拖,等"松手"再拦
+        // 早就晚了)。语义定案:按下→清旧菜单+记录起点;松手未拖动→手动开应用
+        // 菜单;拖动了→平移(全程压原生菜单)。原生菜单与 vis oncontext 由
+        // bindCanvasPointerHelpers 的 contextmenu 无条件拦截统一压掉。
+        e.preventDefault()
+        e.stopPropagation()
+        closeContextMenu()
+        const hit = hitAt(e.clientX, e.clientY)
+        rightPanState = {
+          startX: e.clientX, startY: e.clientY, moved: false, scale: 1, view: null,
+          hitNode: hit.nodeId, hitEdge: hit.edgeId,
+        }
+        const onMove = (ev) => {
+          if (!rightPanState || !network.value) return
+          if (!rightPanState.moved) {
+            if (Math.hypot(ev.clientX - rightPanState.startX, ev.clientY - rightPanState.startY) <= 4) return
+            rightPanState.moved = true
+            rightPanDragging = true
+            rightPanState.scale = network.value.getScale()
+            rightPanState.view = network.value.getViewPosition()
+            ev.preventDefault()
+          }
+          network.value.moveTo({
+            position: {
+              x: rightPanState.view.x - (ev.clientX - rightPanState.startX) / rightPanState.scale,
+              y: rightPanState.view.y - (ev.clientY - rightPanState.startY) / rightPanState.scale,
+            },
+            animation: false,
+          })
+        }
+        const onUp = (ev) => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          const state = rightPanState
+          rightPanState = null
+          if (state && !state.moved && network.value) {
+            // 未拖动 = 右键单击:手动打开应用右键菜单(原生菜单已被无条件拦截)
+            openContextMenuAt(state.startX, state.startY, state.hitNode, state.hitEdge)
+          } else {
+            suppressContextMenuUntil = Date.now() + 600
+            rightPanDragging = false
+          }
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
         return
       }
       if (e.button !== 0) return
@@ -479,6 +547,34 @@ export default {
       shiftRangeSelect(nodeId)
     }
 
+    // 捕获阶段的 DOM dblclick:空白处双击 = 就地新建节点(节点上的双击不动,
+    // vis 自己处理子图进入)。vis 的 doubleClick 事件在空白处收不到——空白左键
+    // pointerdown 被上面的框选拦截 stopPropagation 吃掉了,这里从 DOM 层补上。
+    // 连线模式下不抢(空白单击有自己的取消起点语义)。
+    const onCanvasDblClickCapture = (e) => {
+      if (!network.value || e.button !== 0 || props.connectMode) return
+      const { p, nodeId, edgeId } = hitAt(e.clientX, e.clientY)
+      if (nodeId !== undefined || edgeId !== undefined) return
+      e.preventDefault()
+      e.stopPropagation()
+      const canvasPoint = network.value.DOMtoCanvas(p)
+      emit('action', { kind: 'request-add-node-at', x: canvasPoint.x, y: canvasPoint.y })
+    }
+
+    // 右键单击松手后手动打开应用右键菜单(contextmenu DOM 事件由画布无条件拦截,
+    // contextmenu DOM 事件被无条件拦截,vis 的菜单逻辑不再参与)
+    const openContextMenuAt = (clientX, clientY, nodeId, edgeId) => {
+      if (!network.value) return
+      const domPoint = { x: clientX - networkContainer.value.getBoundingClientRect().left, y: clientY - networkContainer.value.getBoundingClientRect().top }
+      contextMenu.value = {
+        visible: true,
+        x: domPoint.x,
+        y: domPoint.y,
+        targetType: nodeId !== undefined ? 'node' : (edgeId !== undefined ? 'edge' : 'blank'),
+        targetId: nodeId !== undefined ? nodeId : (edgeId !== undefined ? edgePairOf(edgeId) : null)
+      }
+    }
+
     // 原生监听只绑一次(换文件时画布实例销毁重建,但容器元素不变)
     const bindCanvasPointerHelpers = () => {
       const el = networkContainer.value
@@ -486,6 +582,22 @@ export default {
       boundPointerEl = el
       el.addEventListener('pointerdown', onCanvasPointerDown, true)
       el.addEventListener('click', onCanvasClickCapture, true)
+      el.addEventListener('dblclick', onCanvasDblClickCapture, true)
+      // 画布上 contextmenu 一律压掉(无条件,捕获层):原生菜单不弹、vis 的 oncontext
+      // 不再触发 vis 的菜单逻辑,应用菜单由右键松手的 openContextMenuAt 自管)。
+      // 这与平台时机无关(Linux 按下即发/Windows 松手才发,都在拦截范围内)。
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      }, true)
+      // 拖出画布后松手的兜底:suppress 窗口内的 contextmenu target 在容器外,
+      // 上面容器级拦截不在其路径上,window 层再压一次
+      window.addEventListener('contextmenu', (e) => {
+        if (rightPanDragging || Date.now() < suppressContextMenuUntil) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      }, true)
     }
 
     const initNetwork = () => {
@@ -502,13 +614,19 @@ export default {
         network.value.on('deselectNode', syncSelection)
         bindCanvasPointerHelpers()
 
-        // 双击子图节点:进入子图内部编辑(App 收到 request-enter 后换视图层)
+        // 双击子图节点:进入子图内部编辑(App 收到 request-enter 后换视图层);
+        // 双击空白:就地新建节点,把点击处画布坐标交 App(NewNodeDialog 落该坐标)
         network.value.on('doubleClick', (params) => {
           if (params.nodes.length > 0) {
             const node = nodes.value.get(params.nodes[0])
             if (node && node.type === 'NIRGraph') {
               emit('action', { kind: 'request-enter', name: node.id })
             }
+          } else {
+            const p = params.pointer && params.pointer.canvas
+              ? { x: params.pointer.canvas.x, y: params.pointer.canvas.y }
+              : null
+            emit('action', { kind: 'request-add-node-at', ...(p || {}) })
           }
         })
 
@@ -540,18 +658,8 @@ export default {
         // 右键:vis-network 9 的 oncontext 参数只带 pointer,不含 node/edge,
         // 要自己用 getNodeAt/getEdgeAt 做 hit test(pointer.DOM 是画布容器内坐标);
         // 节点优先:边线会穿过节点盒子,节点中心同时命中两者时应弹节点菜单
-        network.value.on('oncontext', (params) => {
-          const domPoint = params.pointer.DOM
-          const nodeId = network.value.getNodeAt(domPoint)
-          const edgeId = nodeId !== undefined ? undefined : network.value.getEdgeAt(domPoint)
-          contextMenu.value = {
-            visible: true,
-            x: domPoint.x,
-            y: domPoint.y,
-            targetType: nodeId !== undefined ? 'node' : (edgeId !== undefined ? 'edge' : 'blank'),
-            targetId: nodeId !== undefined ? nodeId : (edgeId !== undefined ? edgePairOf(edgeId) : null)
-          }
-        })
+        // 右键菜单不再走 vis 的 oncontext（contextmenu DOM 事件已无条件拦截，
+        // 应用菜单由右键松手的 openContextMenuAt 手动打开——跨平台时机一致）
       }
     }
 
@@ -602,7 +710,14 @@ export default {
       }
       const center = network.value ? network.value.getViewPosition() : { x: 0, y: 0 }
       adds.forEach((item, i) => {
-        if (positionStore.has(posKey(item.id))) return
+        const stored = positionStore.get(posKey(item.id))
+        if (stored) {
+          // 会话存储里有该节点的位置（撤销/重做恢复、粘贴 +24px、双击就地新建）：
+          // 原样落到节点上（命中即赋值,保证撤销位置恢复与粘贴落点可用）
+          item.x = stored.x
+          item.y = stored.y
+          return
+        }
         const known = (adjacency.get(item.id) || []).filter((nid) => positionStore.has(posKey(nid)))
         let base = center
         if (known.length > 0) {
@@ -706,14 +821,20 @@ export default {
         pickPositionsInitial(nodeData)
         nodes.value.add(nodeData)
         edges.value.add(edgeData)
-        // 层级布局在数据加入时同步给出初始位置;重叠检测与视图适配放在
+        // 层级布局在数据加入时同步给出初始位置;冻结/重叠检测/视图适配放在
         // nextTick(实例重建完成之后)确定性执行,不依赖物理稳定事件
         // (实测同一会话里 stabilized 事件的时序不可靠)。fit 带最小缩放下限。
+        // 冻结确定性执行(freezeLayout 内含 resolveOverlaps/fit/capture,
+        // physicsFrozen 守卫保证事件驱动的兜底冻结不重复):否则载入后头几秒内
+        // 层级布局仍开着,任何差量更新(粘贴/双击新建/撤销重做)都会触发整体重排,
+        // 会话位置存储(粘贴 +24、就地新建落点)就全被冲掉。
+        // 双层 nextTick:重排路径的挂载回调在 initNetwork 的 nextTick 之前注册
+        // (FIFO 先执行),此时实例还没建,多排一拍保证冻结发生在实例就绪后。
         nextTick(() => {
-          if (!network.value) return
-          resolveOverlaps()
-          fitWithMinScale()
-          capturePositions()
+          nextTick(() => {
+            if (!network.value) return
+            freezeLayout()
+          })
         })
         return
       }
@@ -843,6 +964,93 @@ export default {
       if (!active) connectSource.value = ''
     })
 
+    // ---------- 快捷键动作：画布侧的缩放/全景/全选/搜索/位置登记 ----------
+    // 这些方法经 App.vue 的 canvasMethod 查表分派（语义 id -> 方法名），键位定义
+    // 在 src/io/keymaps.js；本组件不感知键位，只提供能力。
+
+    /** 缩放步进（Ctrl+= / Ctrl+-）：以当前视图中心为锚，scale × factor（步进 1.25） */
+    const zoomStep = (factor) => {
+      if (!network.value) return
+      const scale = network.value.getScale() * factor
+      const center = network.value.getViewPosition()
+      network.value.moveTo({ position: center, scale, animation: false })
+    }
+
+    /** 缩放 100%（Ctrl+0）：视图中心不动，scale 归一 */
+    const zoomReset = () => {
+      if (!network.value) return
+      const center = network.value.getViewPosition()
+      network.value.moveTo({ position: center, scale: 1, animation: false })
+    }
+
+    /** Fit 全景（Shift+1）：vis-network fit（不带最小缩放下限，看全图） */
+    const fitAll = () => {
+      if (!network.value) return
+      network.value.fit({ animation: false })
+    }
+
+    /** 缩放到选中（Shift+2）：fit 选中节点集合；无选中则等同全景 */
+    const fitSelection = () => {
+      if (!network.value) return
+      const ids = network.value.getSelectedNodes()
+      if (ids.length === 0) {
+        network.value.fit({ animation: false })
+        return
+      }
+      network.value.fit({ nodes: ids, animation: false })
+    }
+
+    /** 全选节点（Ctrl+A） */
+    const selectAllNodes = () => {
+      if (!network.value) return
+      network.value.selectNodes(nodes.value.getIds(), false)
+      syncSelection()
+    }
+
+    /** 读指定节点的当前画布坐标（内部剪贴板复制用；返回 {id: {x, y}}） */
+    const getPositionsOf = (ids) => {
+      if (!network.value) return {}
+      const all = network.value.getPositions()
+      const out = {}
+      for (const id of ids || []) {
+        if (id in all) out[id] = { x: all[id].x, y: all[id].y }
+      }
+      return out
+    }
+
+    /** 预登记一个节点的会话位置（粘贴/就地新建用；差量更新时 pickPositions 优先取它） */
+    const stagePosition = (id, x, y) => {
+      positionStore.set(posKey(id), { x, y })
+    }
+
+    /** 节点搜索（Ctrl+F）：返回名字含关键词的节点 id 清单（大小写不敏感） */
+    const searchNodes = (query) => {
+      const q = String(query || '').trim().toLowerCase()
+      if (!q) return []
+      return nodes.value.getIds().filter((id) => id.toLowerCase().includes(q))
+    }
+
+    /** 高亮一组节点（搜索实时匹配：走 vis 选中态）；空清单 = 清空选中 */
+    const highlightNodes = (ids) => {
+      if (!network.value) return
+      if (ids && ids.length > 0) network.value.selectNodes(ids, false)
+      else network.value.unselectAll()
+      syncSelection()
+    }
+
+    /** 选中并居中一个节点（搜索 Enter）：scale 不低于 1，保证可读 */
+    const focusNode = (id) => {
+      if (!network.value) return
+      network.value.selectNodes([id], false)
+      syncSelection()
+      const pos = network.value.getPosition(id)
+      network.value.moveTo({
+        position: pos,
+        scale: Math.max(network.value.getScale(), 1),
+        animation: false,
+      })
+    }
+
     // 模型或标记变化:换了文件(sessionKey 变)或换了视图层(viewKey 变)整体重排,
     // 否则差量更新保持位置
     watch(() => [props.modelData, props.changedNames, props.issueNodes, props.issueEdges, props.viewKey],
@@ -874,6 +1082,8 @@ export default {
 
     return {
       networkContainer,
+      boxRect,
+      boxRectStyle,
       exportImage,
       handleDragOver,
       handleDragLeave,
@@ -886,6 +1096,17 @@ export default {
       selectedIds,
       targetNodeType,
       targetPrunable,
+      // 快捷键动作（App.vue 的 canvasMethod 经模板 ref 调用）
+      zoomStep,
+      zoomReset,
+      fitAll,
+      fitSelection,
+      selectAllNodes,
+      getPositionsOf,
+      stagePosition,
+      searchNodes,
+      highlightNodes,
+      focusNode,
       t
     }
   }
@@ -997,7 +1218,7 @@ export default {
   padding: 0;
 }
 
-/* 空白处拖拽框选的矩形(脚本里动态创建;按下中键平移时不出现) */
+/* 空白处拖拽框选的矩形(模板渲染的响应式元素,v-if 控制显隐) */
 .sv-box-select {
   position: absolute;
   z-index: 1200;
@@ -1006,11 +1227,6 @@ export default {
   background: transparent;
   background: color-mix(in srgb, var(--sv-primary-hover) 8%, transparent);
   pointer-events: none;
-  display: none;
-}
-
-.sv-box-select.active {
-  display: block;
 }
 
 .connect-banner {

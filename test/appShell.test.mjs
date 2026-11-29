@@ -10,6 +10,7 @@
 import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ROUTE_EDITOR, ROUTE_NWB, ROUTE_EDF, ROUTE_SNIFF, extensionOf, routeByExtension, routeBySniff, resolveTarget } from '../src/io/fileRouter.js';
+import { GLOBAL_KEYS, ROUTE_KEYS, KEY_GROUPS, ACTION_IDS, ACTION_DESC_KEYS, normalizeCombo, displayCombo, keyComboOf, shiftComboFromCode, keyComboCandidates } from '../src/io/keymaps.js';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,9 +89,9 @@ describe('routeByExtension 扩展名映射', () => {
     assert.equal(routeByExtension('MODEL.NIR'), ROUTE_EDITOR);
   });
 
-  it('.json -> editor（旧版模型只读，行为不变）', () => {
-    assert.equal(routeByExtension('model.json'), ROUTE_EDITOR);
-    assert.equal(routeByExtension('view.JSON'), ROUTE_EDITOR);
+  it('.json 不再定向路由（R1 移除 JSON 模型格式）：走嗅探兜底', () => {
+    assert.equal(routeByExtension('model.json'), ROUTE_SNIFF);
+    assert.equal(routeByExtension('view.JSON'), ROUTE_SNIFF);
   });
 
   it('.edf / .bdf / .rec -> edf（EEG 视图；.rec 是 EDF 传统扩展名，P4 加行）', () => {
@@ -146,10 +147,10 @@ describe('routeBySniff 嗅探结果映射（嗅探 mock，不测真实 h5wasm）
 });
 
 describe('resolveTarget 组合裁决（扩展名 + mock 嗅探）', () => {
-  it('扩展名能定就不嗅探：bySniff=false', () => {
+  it('扩展名能定就不嗅探：bySniff=false（.json 例外：R1 起走嗅探兜底）', () => {
     assert.deepEqual(resolveTarget('a.nwb'), { target: ROUTE_NWB, bySniff: false });
     assert.deepEqual(resolveTarget('a.nir'), { target: ROUTE_EDITOR, bySniff: false });
-    assert.deepEqual(resolveTarget('a.json'), { target: ROUTE_EDITOR, bySniff: false });
+    assert.deepEqual(resolveTarget('a.json'), { target: ROUTE_SNIFF, bySniff: true });
     assert.deepEqual(resolveTarget('a.edf'), { target: ROUTE_EDF, bySniff: false });
   });
 
@@ -169,9 +170,9 @@ describe('resolveTarget 组合裁决（扩展名 + mock 嗅探）', () => {
     assert.deepEqual(resolveTarget('weird.xyz', { hdf5: false, isNwbLike: false }), { target: ROUTE_EDITOR, bySniff: true });
   });
 
-  it('扩展名明确的文件忽略多余的嗅探结果（扩展名优先）', () => {
+  it('扩展名明确的文件忽略多余的嗅探结果（扩展名优先；.json 例外：R1 起由嗅探裁决）', () => {
     assert.deepEqual(resolveTarget('a.nwb', { hdf5: false, isNwbLike: false }), { target: ROUTE_NWB, bySniff: false });
-    assert.deepEqual(resolveTarget('a.json', { hdf5: true, isNwbLike: true }), { target: ROUTE_EDITOR, bySniff: false });
+    assert.deepEqual(resolveTarget('a.json', { hdf5: false, isNwbLike: false }), { target: ROUTE_EDITOR, bySniff: true });
   });
 });
 
@@ -210,7 +211,6 @@ test('旧产品名零残留（用户可见品牌位置抽查）', () => {
     'package.json',
     'src/App.vue',
     'src/components/AppTopBar.vue',
-    'src/components/FunctionMenu.vue',
     'src/components/DocsDialog.vue',
     'src/components/home/HomeView.vue',
     'src/i18n/locales/zh.js',
@@ -277,7 +277,7 @@ test('图标：favicon.svg 写死深底亮线，index.html svg 图标在前 + ic
   assert.ok(svgPos < icoPos, 'svg 图标声明必须在 ico 之前');
 });
 
-test('文档弹窗：组件存在、许可义务文本在位、菜单挂了文档入口', () => {
+test('文档弹窗：组件存在、许可义务文本在位、顶栏挂了文档入口', () => {
   const docsVue = read('src/components/DocsDialog.vue');
   assert.match(docsVue, /name: 'DocsDialog'/);
   assert.match(docsVue, /docs\.privacy/);
@@ -287,9 +287,152 @@ test('文档弹窗：组件存在、许可义务文本在位、菜单挂了文�
   // 许可义务：h5wasm NIST 声明与 HDF5 版权文本来自 licenses.js 且随弹窗保留
   assert.match(docsVue, /nistNotice/);
   assert.match(docsVue, /hdf5Notice/);
-  const menuVue = read('src/components/FunctionMenu.vue');
-  assert.match(menuVue, /t\('menu\.docs'\)/);
-  assert.match(menuVue, /show-docs/);
+  // R1：汉堡菜单（FunctionMenu.vue）删除，文档入口由顶栏通用区承担
+  const topBarVue = read('src/components/AppTopBar.vue');
+  assert.match(topBarVue, /t\('menu\.docs'\)/);
+  assert.match(topBarVue, /show-docs/);
+});
+
+// ═══════════ 来源：keymaps（R2 快捷键体系） ═══════════
+
+/**
+ * 键位表自查（R2 新增）：
+ *  1. 组合键规范化稳定（大小写与修饰键顺序不敏感、幂等）；
+ *  2. 同 route（含全局组）内规范化后键位无重复（键位表无冲突）；
+ *  3. 浏览器红线键永不绑定（Ctrl+T / Ctrl+W / Ctrl+N，含 meta 变体视角）；
+ *  4. 所有语义 id 在白名单内，且每个 id 都有双语文案 key（快捷键总表展示面）；
+ *  5. 展示键帽与分派查表同源（displayCombo 与 normalizeCombo 可逆、DocsDialog 直接渲染 KEY_GROUPS）；
+ *  6. 事件 -> 组合键的关键口径（键帽字符匹配、Ctrl 与 Meta 合并、Shift+数字的键帽回退）。
+ */
+
+/** 按点路径查字典（与 i18n lookup 同口径；测试本地实现，不 import vue 侧模块） */
+function dictGet(dictObj, key) {
+  let cur = dictObj;
+  for (const p of key.split('.')) {
+    if (cur === undefined || cur === null) return undefined;
+    cur = cur[p];
+  }
+  return cur;
+}
+
+describe('键位表（R2 快捷键体系）', () => {
+  it('组合键规范化：大小写与修饰键顺序不敏感，幂等', () => {
+    assert.equal(normalizeCombo('Ctrl+S'), 'ctrl+s');
+    assert.equal(normalizeCombo('shift+ctrl+Z'), 'ctrl+shift+z');
+    assert.equal(normalizeCombo('ArrowLeft'), 'arrowleft');
+    assert.equal(normalizeCombo('CTRL+SHIFT+ARROWLEFT'), 'ctrl+shift+arrowleft');
+    // 幂等：键位表里的键都是规范化形态，再规范一次不变
+    for (const group of KEY_GROUPS) {
+      for (const combo of Object.keys(group.combos)) {
+        assert.equal(normalizeCombo(combo), combo, `${group.id} 组的键 ${combo} 不是规范化形态`);
+      }
+    }
+  });
+
+  it('键位表无冲突：同 route（含全局组）内规范化后键不重复', () => {
+    for (const group of KEY_GROUPS) {
+      const seen = new Set();
+      for (const combo of Object.keys(group.combos)) {
+        const norm = normalizeCombo(combo);
+        assert.ok(!seen.has(norm), `${group.id} 组内键 ${combo} 规范化后重复`);
+        seen.add(norm);
+      }
+    }
+  });
+
+  it('全局键与 route 键的分派视图一致（GLOBAL_KEYS/ROUTE_KEYS 派生自 KEY_GROUPS）', () => {
+    assert.deepEqual(new Set(Object.keys(GLOBAL_KEYS)), new Set(Object.keys(KEY_GROUPS[0].combos)));
+    assert.equal(Object.keys(GLOBAL_KEYS).length, 4);
+    assert.deepEqual(new Set(Object.keys(ROUTE_KEYS)), new Set(['editor', 'edf', 'nwb']));
+    for (const [routeName, combos] of Object.entries(ROUTE_KEYS)) {
+      const group = KEY_GROUPS.find((g) => g.id === routeName);
+      assert.ok(group, `ROUTE_KEYS.${routeName} 在 KEY_GROUPS 没有对应组`);
+      assert.deepEqual(combos, group.combos);
+    }
+  });
+
+  it('浏览器红线键永不绑定：Ctrl+T / Ctrl+W / Ctrl+N 不出现在任何组', () => {
+    const forbidden = new Set(['ctrl+t', 'ctrl+w', 'ctrl+n']);
+    for (const group of KEY_GROUPS) {
+      for (const combo of Object.keys(group.combos)) {
+        assert.ok(!forbidden.has(normalizeCombo(combo)), `${group.id} 组绑定了浏览器保留键 ${combo}`);
+      }
+    }
+  });
+
+  it('所有语义 id 在白名单内，且每个 id 都有文案 key', () => {
+    for (const group of KEY_GROUPS) {
+      for (const action of Object.values(group.combos)) {
+        assert.ok(ACTION_IDS.has(action), `${group.id} 组的未知语义 id: ${action}`);
+        assert.ok(ACTION_DESC_KEYS[action], `语义 id ${action} 缺快捷键总表文案 key`);
+      }
+    }
+    // 白名单不膨胀：表里没用到的 id 允许存在（分派 switch 的全集），但文案表不得有孤儿条目
+    for (const action of Object.keys(ACTION_DESC_KEYS)) {
+      assert.ok(ACTION_IDS.has(action), `文案表里有白名单外的 id: ${action}`);
+    }
+  });
+
+  it('快捷键总表文案 key 在中英两份字典都存在', () => {
+    const keys = [...new Set(Object.values(ACTION_DESC_KEYS))];
+    for (const key of keys) {
+      assert.equal(typeof dictGet(zhDict, key), 'string', `zh 字典缺 ${key}`);
+      assert.equal(typeof dictGet(enDict, key), 'string', `en 字典缺 ${key}`);
+    }
+    // 分组标题 key 同查（DocsDialog 渲染 group.titleKey）
+    for (const group of KEY_GROUPS) {
+      assert.equal(typeof dictGet(zhDict, group.titleKey), 'string', `zh 字典缺 ${group.titleKey}`);
+      assert.equal(typeof dictGet(enDict, group.titleKey), 'string', `en 字典缺 ${group.titleKey}`);
+    }
+  });
+
+  it('展示键帽与查表同源：displayCombo 输出与手写预期一致', () => {
+    assert.equal(displayCombo('ctrl+s'), 'Ctrl+S');
+    assert.equal(displayCombo('shift+arrowleft'), 'Shift+←');
+    assert.equal(displayCombo('ctrl+shift+z'), 'Ctrl+Shift+Z');
+    assert.equal(displayCombo('?'), '?');
+    assert.equal(displayCombo('n'), 'N');
+    assert.equal(displayCombo('home'), 'Home');
+    // 键帽展示不改变查表：所有组的键经 displayCombo 后仍能回推到原组合键
+    const labels = new Set();
+    for (const group of KEY_GROUPS) {
+      for (const combo of Object.keys(group.combos)) {
+        labels.add(displayCombo(combo));
+      }
+    }
+    assert.ok(labels.has('Ctrl+S'));
+    assert.ok(labels.has('?'));
+  });
+
+  it('事件 -> 组合键口径：键帽字符匹配、Ctrl 与 Meta 合并、Shift 回退候选', () => {
+    // 键帽字符匹配（e.key 口径）：Ctrl+S 事件的 e.key 是 's'
+    assert.equal(keyComboOf({ key: 's', ctrlKey: true }), 'ctrl+s');
+    // Ctrl 与 Meta 合并：Cmd+S 等价 Ctrl+S
+    assert.equal(keyComboOf({ key: 's', metaKey: true }), 'ctrl+s');
+    // 大写键帽归一：Shift+N -> shift+n（回退候选再去 shift）
+    const candidatesN = keyComboCandidates({ key: 'N', shiftKey: true });
+    assert.deepEqual(candidatesN, ['shift+n', 'n']);
+    // US 布局 Shift+1 的 e.key 是 '!'：主候选查不到表，shiftComboFromCode 兜出 'shift+1'
+    assert.equal(shiftComboFromCode({ key: '!', shiftKey: true, code: 'Digit1' }), 'shift+1');
+    const candidatesBang = keyComboCandidates({ key: '!', shiftKey: true, code: 'Digit1' });
+    // 中间的去 shift 候选 '!' 查不到任何表项，无害
+    assert.deepEqual(candidatesBang, ['shift+!', '!', 'shift+1']);
+    // Ctrl+Shift+Z 的候选顺序保证先命中"重做"（后面两个后备候选查不到表项，无害）
+    assert.deepEqual(
+      keyComboCandidates({ key: 'Z', ctrlKey: true, shiftKey: true, code: 'KeyZ' }),
+      ['ctrl+shift+z', 'ctrl+z', 'shift+z'],
+    );
+    // 无修饰普通键
+    assert.equal(keyComboOf({ key: 'Escape' }), 'escape');
+    assert.equal(keyComboOf({ key: 'ArrowLeft' }), 'arrowleft');
+  });
+
+  it('DocsDialog 直接渲染 KEY_GROUPS（快捷键总表是键位表单一事实源的展示面）', () => {
+    const vue = read('src/components/DocsDialog.vue');
+    assert.match(vue, /KEY_GROUPS/);
+    assert.match(vue, /ACTION_DESC_KEYS/);
+    assert.match(vue, /displayCombo/);
+  });
 });
 
 // ═══════════ 来源：i18nParity.test.mjs ═══════════

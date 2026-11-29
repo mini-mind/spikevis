@@ -22,7 +22,7 @@
         <div class="dv-hint">{{ t('data.dropHint') }}</div>
         <div class="dv-hint dv-hint-strong">{{ t('data.dropPrivacy') }}</div>
         <div class="dv-hint">{{ t('data.dropLimit') }}</div>
-        <!-- 支持的格式信息卡（P5 产品化）：已支持格式一行 + 规划中格式低调标注 -->
+        <!-- 支持的格式信息卡：已支持格式一行 + 规划中格式低调标注 -->
         <div class="dv-formats">
           <div class="dv-formats-title">{{ t('formats.title') }}</div>
           <div class="dv-formats-list">{{ t('formats.list') }}</div>
@@ -34,7 +34,7 @@
         </div>
         <div v-if="loading" class="dv-loading">{{ t('data.parsing') }}</div>
       </div>
-      <input ref="fileInput" type="file" accept=".nir,.nwb,.hdf5,.h5,.json,.edf,.bdf,.rec,.onnx" style="display: none" @change="onFileSelect" />
+      <input ref="fileInput" type="file" accept=".nir,.nwb,.hdf5,.h5,.edf,.bdf,.rec,.onnx" style="display: none" @change="onFileSelect" />
     </div>
 
     <!-- ===== 已打开：顶部状态条 + 三栏（design-UX §1.1）===== -->
@@ -106,7 +106,7 @@
  *  - 预注册 §3 打点：文件确认->列表渲染完成（A1）、raster 请求->首帧上屏（B1/B1b）、
  *    点击选中->高亮同步完成（C1）、打标->四处同步完成（C2）；
  *    打点经 perfLog.js 正式收集器积累原始值，B5 采数驱动逐轮落 JSON。
- *  - units.issues 的最终决定（B5）：不在 UI 展示。理由：G1 承诺的是 /units 最小
+ *  - units.issues 的决定：不在 UI 展示。理由：/units 语义层只承诺最小集,
  *    语义层（预注册"可以说"条款），b1 解析器的 issues 是列分类说明（enum-as-int、
  *    DTR 等良性条目），展示出来会对正常文件说"非标准布局"，误导用户（红队问 3：
  *    结论不超出数据）。解析层 issues 保留在数据结构里供 G2 决策，界面不出示，
@@ -180,7 +180,7 @@ export default {
       return c;
     });
 
-    /** 撤销/重做 + 有无文件的状态上报（App 按 mode 喂给 FunctionMenu；hasFile 管导出条目可用态） */
+    /** 撤销/重做 + 有无文件的状态上报（App 按 route 喂给 AppTopBar；hasFile 管导出条目可用态） */
     const emitLabelState = () => {
       emit('label-state', {
         canUndo: !!(labelStore && labelStore.canUndo()),
@@ -361,6 +361,36 @@ export default {
       scrollToRow(target);
     };
 
+    /**
+     * ↑/↓ 单元导航：选中上/下一个单元（等价点击单元行的单选分支），
+     * 列表高亮滚动跟随、光栅选中联动；出界钳制在首/末行。
+     */
+    const navigateUnits = (delta) => {
+      if (!labelStore || unitsCount.value === 0) return;
+      const n = unitsCount.value;
+      const cur = selection.value.length > 0
+        ? selection.value[selection.value.length - 1]
+        : (anchorRow.value !== null ? anchorRow.value : -1);
+      let target = cur < 0 ? (delta > 0 ? 0 : n - 1) : cur + delta;
+      target = Math.max(0, Math.min(n - 1, target));
+      if (target === cur) return;
+      const tMark = performance.now(); // C1 口径适用：导航也是一次选中
+      selection.value = [target];
+      anchorRow.value = target;
+      scrollToRow(target);
+      afterSyncPainted(tMark, 'selectMs');
+    };
+
+    /**
+     * Shift+←/→ 光栅时间窗整页翻：转交 RasterView.pageWindow
+     * （窗宽不变、起点平移一个窗宽，钳制在文件时长内）。
+     */
+    const pageRaster = (dir) => {
+      if (rasterViewRef.value && typeof rasterViewRef.value.pageWindow === 'function') {
+        rasterViewRef.value.pageWindow(dir);
+      }
+    };
+
     /** 行滚动定位：考虑 sticky 表头/时间轴（TIMELINE_H），只在出可视区时才滚 */
     const scrollToRow = (row) => {
       const el = scrollEl.value;
@@ -453,7 +483,7 @@ export default {
       afterSyncPainted(tMark, 'selectMs');
     };
 
-    // KeepAlive 回前台重发一次当前状态（P5 label-state 分槽：App 按 route 各留一个槽，
+    // KeepAlive 回前台重发一次当前状态（label-state 分槽：App 按 route 各留一个槽，
     // 这里保证切回视图时槽位立即刷新为页壳的真实读数）
     onActivated(() => {
       emitLabelState();
@@ -495,6 +525,9 @@ export default {
       applyLabel,
       clearSelectedLabels,
       gotoNextUnlabeled,
+      // 单元导航与光栅翻页（↑/↓ 与 Shift+←/→，App 键位表分派进来）
+      navigateUnits,
+      pageRaster,
       undoLabelAction,
       redoLabelAction,
       // 导出（B4：模板 LabelPanel @export + App.vue 菜单经模板 ref 调用）
@@ -591,7 +624,7 @@ export default {
   color: var(--sv-text-regular);
 }
 
-/* 支持的格式信息卡（P5 产品化）：轻量面板，只排版式不堆装饰 */
+/* 支持的格式信息卡：轻量面板，只排版式不堆装饰 */
 .dv-formats {
   margin-top: 10px;
   padding: 12px 24px;

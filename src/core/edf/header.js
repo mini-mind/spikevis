@@ -72,7 +72,7 @@ function asciiField(bytes, offset, length) {
   return text.trim();
 }
 
-/** 定长数字字段 -> number；空串或非数字抛 bad-header（不猜，P48） */
+/** 定长数字字段 -> number；空串或非数字抛 bad-header（不猜默认值） */
 function parseNumberField(text, fieldName) {
   if (text.length === 0) {
     throw new EdfError(ERROR_CODES.BAD_HEADER, `头字段 ${fieldName} 为空`, { field: fieldName });

@@ -13,7 +13,7 @@
  * - annotations.js  EDF+/BDF+ TAL 解析（onset/duration 十进制定点精确解析）
  * - reader.js       组合层：打开、随机访问窗口、注释全扫描、EDF+D 时间轴
  * - session.js      EdfSession 门面（worker 模式 / source 注入 inline 模式）
- * - eventStore.js   用户标注事件状态 + 自含快照撤销栈（P4；模式对齐 nwb/labelStore）
+ * - eventStore.js   用户标注事件状态 + 自含快照撤销栈（模式对齐 nwb/labelStore）
  * - worker/         worker 三件套（protocol/client/edfWorker，引法对齐 nwb）
  */
 

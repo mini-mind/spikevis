@@ -65,7 +65,7 @@ export function normalizeError(err) {
 
 /**
  * 请求包合法性：只验信封形状（id 为正整数、op 为字符串）。
- * op 是否认识交给 worker 的分派表 else 分支处理（P48）——未知 op 按 id 回
+ * op 是否认识交给 worker 的分派表 else 分支处理）——未知 op 按 id 回
  * worker-internal 错误包，调用方不会干等超时。
  */
 export function isRequest(msg) {

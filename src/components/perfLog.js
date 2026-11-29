@@ -18,7 +18,7 @@
  *   rasterRedraws   drawRaster 调用计数（滚动零重绘证据：滚动不增）
  *   windowPoints / oversampleStride   当前窗口点数与抽稀步长（显示口径，非判据）
  *
- * EDF 线（edfPerfLog；P4 任务书）：
+ * EDF 线（edfPerfLog）：
  *   openMs          文件确认 -> session 打开 + meta 就绪 + 首窗请求发出（EegView 埋点）
  *   firstFrameMs    首个 readWindow 请求发出 -> 首帧波形上屏回调（WaveView 埋点）
  *   windowSwitchMs  时间窗变化请求 -> 该窗数据重绘完成回调（WaveView 埋点，首帧不计）

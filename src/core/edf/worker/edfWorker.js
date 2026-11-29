@@ -6,7 +6,7 @@
  * 打开；此后所有窗口读取的 slice 与解码都在本 worker 内完成——大文件分窗、主线程
  * 不卡。数据回传（每信号 Float32Array buffer）走 transferable 零拷贝。
  *
- * 纪律：同一 worker 串行处理（doc/source 状态非线程安全）；未知 op 直接报错（P48）。
+ * 纪律：同一 worker 串行处理（doc/source 状态非线程安全）；未知 op 直接报错。
  */
 
 import { ERROR_CODES } from '../errors.js';
@@ -117,7 +117,7 @@ let queue = Promise.resolve();
 workerScope.onmessage = (ev) => {
   const msg = ev.data;
   if (!isRequest(msg)) {
-    // 非协议形状的包：没有 id 可回，直接丢弃并打错（P48：不猜）
+    // 非协议形状的包：没有 id 可回，直接丢弃并打错（不猜）
     workerScope.postMessage({ ok: false, error: normalizeError(new EdfWorkerError(ERROR_CODES.WORKER_INTERNAL, `非法请求包：${JSON.stringify(msg)?.slice(0, 120)}`)) });
     return;
   }

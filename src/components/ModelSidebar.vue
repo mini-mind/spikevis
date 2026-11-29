@@ -307,7 +307,7 @@ export default {
 
 <style scoped>
 /* 侧栏:宽度自适应,窄屏占满减 32px;滑入滑出用 transform(不依赖定宽的 right 值)。
- * top 从顶栏(Q2, 48px)之下起、高度让出顶栏,不再被顶栏盖住头部 */
+ * top 从顶栏(48px)之下起、高度让出顶栏,不再被顶栏盖住头部 */
 .model-sidebar {
   position: fixed;
   top: 48px;

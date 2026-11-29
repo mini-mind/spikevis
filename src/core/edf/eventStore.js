@@ -1,8 +1,11 @@
 /**
  * 用户标注事件状态 + 自含快照撤销栈（EDF 线；模式对齐 src/core/nwb/labelStore.js）。
  *
- * 事件数据结构 { onsetS, label }：不绑通道，挂在全局时间轴上（EEG 没有逐通道
- * 打标语义）；label ∈ EVENT_LABELS（artifact / spike / mark）。
+ * 事件数据结构 { onsetS, label, durationS? }：不绑通道，挂在全局时间轴上（EEG 没有
+ * 逐通道打标语义）；label ∈ EVENT_LABELS（artifact / spike / mark）。
+ * durationS（可选字段）：事件时长（秒）；点事件不携带该字段（读侧以
+ * `durationS != null` 判点事件）——波形区拖选打标创建的是带时长事件，1/2/3 快捷键
+ * 插入的仍是点事件，老快照（无该字段）读回同样按点事件处理。
  *
  * 行为对齐 labelStore / nir history 的快照栈（不可变快照 + 历史标注 + 上限 200 +
  * 超限丢最旧），但**自含实现、不 import src/core 其他域**——src/core/edf/ 整目录
@@ -81,11 +84,14 @@ export function createEventStore(initialEvents = [], opts = {}) {
     snapshot() {
       return current;
     },
-    /** 插入事件：按 onsetS 升序插入（同刻事件按插入序排在后面）；总是产生新版本 */
-    add(onsetS, label) {
+    /**
+     * 插入事件：按 onsetS 升序插入（同刻事件按插入序排在后面）；总是产生新版本。
+     * durationS 缺省为 null（点事件）；拖选打标传时长（秒）。
+     */
+    add(onsetS, label, durationS = null) {
       const t = checkOnset(onsetS);
       const lab = checkLabel(label);
-      const ev = Object.freeze({ onsetS: t, label: lab });
+      const ev = makeEvent(t, lab, durationS);
       // 二分找插入位（第一个 onsetS > t 的位置：同刻保持先来在后，稳定）
       let lo = 0;
       let hi = current.length;
@@ -184,6 +190,24 @@ export function createEventStore(initialEvents = [], opts = {}) {
   };
 }
 
+/** 时长归一（add 与 normalizeAndSort 共用）：null/undefined = 点事件（返回 null，事件对象不带该字段）；数值必须 >= 0 有限，否则拒绝（不静默吞） */
+function normalizeDurationS(durationS) {
+  if (durationS === null || durationS === undefined) return null;
+  const d = Number(durationS);
+  if (!Number.isFinite(d) || d < 0) {
+    throw new RangeError(`事件时长必须是 >= 0 的有限数或 null，实际 ${durationS}`);
+  }
+  return d;
+}
+
+/** 事件对象构造：点事件不带 durationS 字段（与历史快照形状一致），带时长才挂 */
+function makeEvent(onsetS, label, durationS) {
+  const dur = normalizeDurationS(durationS);
+  return dur === null
+    ? Object.freeze({ onsetS, label })
+    : Object.freeze({ onsetS, label, durationS: dur });
+}
+
 /** 归一 + 升序排序（初始/reset 路径：非法项直接拒绝，不静默吞） */
 function normalizeAndSort(events, maxOnsetS) {
   const checked = events.map((ev) => {
@@ -197,7 +221,7 @@ function normalizeAndSort(events, maxOnsetS) {
     if (!EVENT_LABELS.includes(ev.label)) {
       throw new Error(`未知事件标签：${String(ev.label)}`);
     }
-    return { onsetS: t, label: ev.label };
+    return makeEvent(t, ev.label, ev.durationS);
   });
   checked.sort((a, b) => a.onsetS - b.onsetS);
   return checked;

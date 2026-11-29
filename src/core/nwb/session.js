@@ -83,7 +83,7 @@ export class NwbSession {
     progress('units');
     this._units = await this._client.readUnitsTable();
 
-    // 全量 spike_times 一次进主线程（§4.1：G1 规模假设内整缓存）
+    // 全量 spike_times 一次进主线程（规模上限内整缓存）
     progress('spikes');
     const n = this._units.n;
     const ragged = await this._client.readRaggedRows('spike_times', 0, n);

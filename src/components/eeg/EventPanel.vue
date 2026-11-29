@@ -1,6 +1,6 @@
 <template>
   <div class="event-panel">
-    <!-- 固定区（P5 UX 债修复）：标题、导出按钮、光标与用户事件计数都在顶部固定，
+    <!-- 固定区：标题、导出按钮、光标与用户事件计数都在顶部固定，
          EDF+ 注释再长也只让下面的列表区滚动，导出入口始终可见可达 -->
     <div class="event-panel-top">
       <div class="event-panel-head">{{ t('eeg.panelTitle') }}</div>
@@ -31,7 +31,7 @@
           >
             <span class="event-dot" :style="{ background: labelColor(ev.label) }" />
             <span class="event-row-time">{{ fmtS(ev.onsetS) }}</span>
-            <span class="event-row-label">{{ labelName(ev.label) }}</span>
+            <span class="event-row-label">{{ eventRowLabel(ev) }}</span>
           </button>
           <div v-if="events.length > SHOW_CAP" class="event-panel-more">
             {{ t('eeg.listMore', { n: events.length - SHOW_CAP }) }}
@@ -63,11 +63,11 @@
 
 <script>
 /**
- * EventPanel：EDF 线事件侧栏（P4；对齐 NwbView 的 LabelPanel 版式）。
+ * EventPanel：EDF 线事件侧栏（对齐 NwbView 的 LabelPanel 版式）。
  * 内容：顶部固定区（标题、导出标注 TSV 按钮、光标位置、按标签的用户事件计数）、
  * 独立滚动的列表区（用户标注事件列表，点击 emit('jump', t) 跳转 + EDF+ 注释只读
  * 列表，灰色样式与用户事件区分视觉）、底部固定快捷键提示。
- * P5 UX 债修复：EDF+ 注释很长时列表只在自己的区域滚动，导出按钮不再被顶出面板。
+
  * 本组件无状态：事件与注释都是页壳传入的只读清单。
  */
 import { computed } from 'vue';
@@ -110,6 +110,12 @@ export default {
     const labelColor = (lab) => (lab && LABEL_VAR[lab] ? cssVar(LABEL_VAR[lab]) : cssVar('--sv-text-secondary'));
     const labelName = (lab) => (lab && LABEL_I18N[lab] ? t(LABEL_I18N[lab]) : String(lab ?? ''));
 
+    /** 事件行标签文本：标签名 + 时长（拖选打标产生的带时长事件） */
+    const eventRowLabel = (ev) => {
+      const name = labelName(ev.label);
+      return ev.durationS != null && ev.durationS > 0 ? `${name} · ${fmtS(ev.durationS)}` : name;
+    };
+
     /** 秒 -> 显示文本（自适应精度；1 位小数起步，>= 60s 转 m:ss.s） */
     const fmtS = (v) => {
       const x = Number(v) || 0;
@@ -145,6 +151,7 @@ export default {
       fmtS,
       labelColor,
       labelName,
+      eventRowLabel,
       annoText,
       shownEvents,
       shownAnnotations,
@@ -166,7 +173,7 @@ export default {
   user-select: none;
 }
 
-/* ---- 顶部固定区（P5）：标题 + 导出按钮 + 光标 + 事件计数，不随列表滚动 ---- */
+/* ---- 顶部固定区：标题 + 导出按钮 + 光标 + 事件计数，不随列表滚动 ---- */
 .event-panel-top {
   flex: none;
   padding: 10px 14px;
@@ -181,7 +188,7 @@ export default {
   font-weight: 600;
 }
 
-/* ---- 列表区：独立滚动（P5 UX 债修复：长注释不把导出按钮顶出面板）---- */
+/* ---- 列表区：独立滚动（长注释不把导出按钮顶出面板）---- */
 .event-panel-scroll {
   flex: 1;
   min-height: 0;

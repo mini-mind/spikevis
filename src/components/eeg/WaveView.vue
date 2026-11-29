@@ -9,12 +9,14 @@
     <div class="wave-body">
       <canvas ref="waveCanvas" class="wave-canvas" @click="onWaveClick" />
     </div>
+    <!-- 拖选打标的选区高亮矩形：拖动期间整列高亮，松手创建带时长事件 -->
+    <div v-show="sel.active" class="wave-sel-band" :style="selBandStyle" />
   </div>
 </template>
 
 <script>
 /**
- * WaveView：堆叠 scroll 通道波形查看器（EEGLAB / MNE eegplot 同型；P4 EDF 线主视图）。
+ * WaveView：堆叠 scroll 通道波形查看器（EEGLAB / MNE eegplot 同型；EDF 线主视图）。
  *
  * 结构与职责：
  *  - 顶部固定区两块 canvas：时间轴（1/2/5×10^n 自适应刻度，RasterView 同款）与
@@ -27,15 +29,20 @@
  *    整文件不进内存；
  *  - 抽稀：每信号先算每像素采样数 spp；spp <= 2 逐点折线，> 2 按像素列取
  *    min/max 双值画竖线（包络不失真）；越出行界的尖峰钳制在行内防串行；
- *  - 时间平移：滚轮 / 左键拖拽横向平移，emit('navigate', newStartS) 交页壳钳制
- *    后回写（winStart 的唯一事实源在页壳）；点击任意 canvas 定光标
- *    emit('cursor', tS)；
+ *  - 时间平移：滚轮平移（emit('navigate', newStartS) 交页壳钳制后回写，winStart
+ *    的唯一事实源在页壳）；波形区左键拖拽即水平拖选时间段（拖选打标），
+ *    拖动平移手势让位——平移改走滚轮 / Shift+←→ / 控件按钮；
+ *  - 拖选打标：波形区水平拖选时间段松手 emit('segment', {startS, endS})，
+ *    页壳以"最近一次使用的标签"创建带时长事件；拖选期间画选区高亮矩形；
+ *  - 点击：单击任意 canvas 定光标 emit('cursor', tS)；点击已有事件附近
+ *    （±0.5s 内的事件条/标记点，Alt+点击同）emit('remove-event', {onsetS}) 删除
+ *    该事件——单击定位与拖选打标两个手势共存（单击=定位/删事件，拖动=选段）；
  *  - 打点（perfLog 头注释的口径）：firstFrameMs（renderFirstFrame 起点到首帧
  *    上屏回调）、windowSwitchMs（后续窗口变化请求到重绘完成回调）。
  *
  * 会话/窗口/控件状态的唯一事实源都在页壳（EegView），本组件纯受控 + 事件上报。
  */
-import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, onActivated } from 'vue';
 import { edfPerfLog } from '../perfLog.js';
 
 /** 每通道行高（px） */
@@ -48,6 +55,10 @@ const TRACK_H = 26;
 const MAX_CANVAS_SIDE = 32767;
 /** 每像素采样数超过该值才走 min-max 抽稀，否则逐点折线 */
 const DECIM_THRESHOLD = 2;
+/** 拖选位移超过该像素数才算选段，否则当单击（定位光标/删附近事件） */
+const SEL_DRAG_THRESHOLD_PX = 3;
+/** 点击删事件的"附近"半径（秒；与页壳的事件轨删除口径一致） */
+export const EVENT_CLICK_DELETE_TOLERANCE_S = 0.5;
 
 /** EDF 信号单位 -> µV 换算系数（未知单位按 1 原样缩放） */
 const UNIT_TO_UV = {
@@ -89,7 +100,7 @@ export default {
     /** 光标时间（秒；事件插入点） */
     cursorS: { type: Number, default: 0 },
   },
-  emits: ['navigate', 'cursor', 'window-error', 'decim'],
+  emits: ['navigate', 'cursor', 'window-error', 'decim', 'segment', 'remove-event'],
   setup(props, { emit }) {
     const wrapEl = ref(null);
     const tlCanvas = ref(null);
@@ -111,11 +122,10 @@ export default {
     // 窗口切换打点起点
     let windowSwitchT0 = null;
 
-    // 拖拽平移状态（非响应式）
-    let dragging = false;
-    let dragMoved = false;
-    let dragX0 = 0;
-    let dragWinStart = 0;
+    // 拖选打标状态：非响应式手势状态 + 响应式选区矩形（只有这个小 div 要 Vue 跟随）
+    const sel = reactive({ active: false, left: 0, top: 0, width: 0, height: 0 });
+    let selDrag = null; // { x0, moved }
+    let selJustDragged = false; // 拖选后的 click 事件消费标记
     // 抽稀步长上报去重（只在变化时打点，避免光标移动这类纯重刷灌爆事件流）
     let lastDecim = -1;
 
@@ -363,7 +373,7 @@ export default {
       return String(r);
     }
 
-    /** 事件轨：EDF+ 注释（只读样式）+ 用户事件（按标签着色）+ 光标 */
+    /** 事件轨：EDF+ 注释（只读样式）+ 用户事件（按标签着色；带时长的画色条）+ 光标 */
     function drawTrack() {
       const c = trackCanvas.value;
       if (!c || cssW <= 0) return;
@@ -390,14 +400,26 @@ export default {
       }
       ctx.globalAlpha = 1;
 
-      // 用户标注事件：按标签着色的短竖块（顶部对齐，比注释更醒目）
+      // 用户标注事件：按标签着色（顶部对齐，比注释更醒目）；带时长的事件画同色
+      // 半透明色条（与 EDF+ 注释块区分：颜色更亮），起点处保留竖块 + 三角提示时刻
       const varCache2 = {};
-      for (const ev of props.events) {
-        if (ev.onsetS < t0 || ev.onsetS > t1) continue;
-        const name = LABEL_VAR[ev.label] || '--sv-text-primary';
+      const colorOf = (label) => {
+        const name = LABEL_VAR[label] || '--sv-text-primary';
         if (!(name in varCache2)) varCache2[name] = themeColor(name);
+        return varCache2[name];
+      };
+      for (const ev of props.events) {
+        const dur = ev.durationS != null && ev.durationS > 0 ? ev.durationS : 0;
+        if ((ev.onsetS < t0 || ev.onsetS > t1) && !(dur > 0 && ev.onsetS + dur > t0 && ev.onsetS < t1)) continue;
+        const color = colorOf(ev.label);
         const x = (ev.onsetS - t0) * pxPerS;
-        ctx.fillStyle = varCache2[name];
+        if (dur > 0) {
+          ctx.globalAlpha = 0.55;
+          ctx.fillStyle = color;
+          ctx.fillRect(x, 2, Math.max(2, dur * pxPerS), TRACK_H - 4);
+          ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = color;
         ctx.fillRect(x - 1.5, 0, 3, TRACK_H - 3);
         // 底部小三角标记（下指），提示对应时刻
         ctx.beginPath();
@@ -424,7 +446,7 @@ export default {
       ctx.stroke();
     }
 
-    // ---- 交互：滚轮/拖拽平移、点击定光标 ----
+    // ---- 交互：滚轮平移、波形区水平拖选打标、点击定位/删附近事件 ----
 
     /** 滚轮：纵向滚轮也当时间平移（通道区垂直滚动不受影响——滚轮只挂在两块画布上） */
     function onWheel(e) {
@@ -435,39 +457,84 @@ export default {
       emit('navigate', props.winStartS + dStart);
     }
 
-    function onDragStart(e) {
+    /** 手势仲裁：波形区左键按下开始"疑似拖选"；位移超阈值才升级为选段，
+     *  否则松手即单击（定位光标 / 删附近事件）。原"拖拽平移"手势让位给拖选打标，
+     *  平移改走滚轮 / Shift+←→ / 控件按钮。 */
+    function onSelStart(e) {
       if (e.button !== 0 || !props.session) return;
-      dragging = true;
-      dragMoved = false;
-      dragX0 = e.clientX;
-      dragWinStart = props.winStartS;
-      window.addEventListener('mousemove', onDragMove);
-      window.addEventListener('mouseup', onDragEnd);
+      selDrag = { x0: e.clientX, moved: false };
+      window.addEventListener('mousemove', onSelMove);
+      window.addEventListener('mouseup', onSelEnd);
     }
 
-    function onDragMove(e) {
-      if (!dragging) return;
-      if (!dragMoved && Math.abs(e.clientX - dragX0) > 3) dragMoved = true;
-      if (!dragMoved) return;
-      const pxPerS = cssW / Math.max(1e-9, props.windowS);
-      const dStart = -((e.clientX - dragX0) / pxPerS);
-      emit('navigate', dragWinStart + dStart);
+    function onSelMove(e) {
+      if (!selDrag) return;
+      if (!selDrag.moved && Math.abs(e.clientX - selDrag.x0) > SEL_DRAG_THRESHOLD_PX) {
+        selDrag.moved = true;
+        sel.active = true;
+        // 选区矩形顶到事件轨下沿、铺到视口底（整列高亮，与 NWB 光栅橡皮筋同款观感）
+        const headEl = tlCanvas.value ? tlCanvas.value.getBoundingClientRect() : { bottom: 0 };
+        sel.top = headEl.bottom;
+        sel.height = Math.max(0, window.innerHeight - sel.top);
+      }
+      if (!selDrag.moved) return;
+      sel.left = Math.min(selDrag.x0, e.clientX);
+      sel.width = Math.abs(e.clientX - selDrag.x0);
     }
 
-    function onDragEnd() {
-      dragging = false;
-      window.removeEventListener('mousemove', onDragMove);
-      window.removeEventListener('mouseup', onDragEnd);
+    function onSelEnd(e) {
+      window.removeEventListener('mousemove', onSelMove);
+      window.removeEventListener('mouseup', onSelEnd);
+      if (!selDrag) return;
+      const wasDrag = selDrag.moved;
+      const x0 = selDrag.x0;
+      selDrag = null;
+      sel.active = false;
+      sel.width = 0;
+      if (!props.session) return;
+      if (wasDrag) {
+        selJustDragged = true; // 消费 mouseup 后跟来的 click 事件
+        // 选段两端 x -> 时间；钳制在当前窗口与文件时长内（时长由页壳二次钳制）
+        const c = waveCanvas.value;
+        if (!c) return;
+        const rect = c.getBoundingClientRect();
+        const pxPerS = Math.max(1e-9, rect.width / props.windowS);
+        const a = props.winStartS + (Math.min(x0, e.clientX) - rect.left) / pxPerS;
+        const b = props.winStartS + (Math.max(x0, e.clientX) - rect.left) / pxPerS;
+        if (b - a <= 1e-9) return;
+        emit('segment', { startS: a, endS: b });
+      }
     }
 
-    /** 点击：波形容器/事件轨统一定光标（x -> 时间）；刚拖拽过（位移 > 3px）不算 */
+    /** 找光标时刻附近的用户事件（±tol 秒内最近的一个；拖选打标的"点击删事件"用） */
+    function nearestEventWithin(t, tol) {
+      let best = null;
+      let bestDist = Infinity;
+      for (const ev of props.events) {
+        const d = Math.abs(ev.onsetS - t);
+        if (d <= tol && d < bestDist) {
+          bestDist = d;
+          best = ev;
+        }
+      }
+      return best;
+    }
+
+    /** 点击：波形容器/事件轨统一处理（x -> 时间）。附近有用户事件（±0.5s，
+     *  Alt+点击同）= 删除该事件并上报；否则定位光标。刚拖选过不算（消费掉）。 */
     function onCanvasClick(e) {
-      if (!props.session || dragging || dragMoved) {
-        dragMoved = false; // 消费掉一次拖拽后的 click 事件
+      if (!props.session) return;
+      if (selJustDragged) {
+        selJustDragged = false; // 拖选松手后的 click：不重复处理
         return;
       }
       const rect = e.currentTarget.getBoundingClientRect();
       const t = props.winStartS + ((e.clientX - rect.left) / Math.max(1, rect.width)) * props.windowS;
+      const near = nearestEventWithin(t, EVENT_CLICK_DELETE_TOLERANCE_S);
+      if (e.altKey || near) {
+        emit('remove-event', { onsetS: t });
+        return;
+      }
       emit('cursor', t);
     }
     const onWaveClick = onCanvasClick;
@@ -488,12 +555,12 @@ export default {
         });
       });
       if (wrapEl.value) ro.observe(wrapEl.value);
-      // wheel 用非 passive 监听（preventDefault 需要；拖拽用 Vue 的 @mousedown 不够，
-      // mousemove 在 window 上，故也在这里显式挂）
+      // wheel 用非 passive 监听（preventDefault 需要）；拖选用 Vue 的 @mousedown
+      // 不够，mousemove/mouseup 在 window 上，故也在这里显式挂
       const wc = waveCanvas.value;
       if (wc) {
         wc.addEventListener('wheel', onWheel, { passive: false });
-        wc.addEventListener('mousedown', onDragStart);
+        wc.addEventListener('mousedown', onSelStart);
       }
       const tc = trackCanvas.value;
       if (tc) tc.addEventListener('wheel', onWheel, { passive: false });
@@ -502,12 +569,12 @@ export default {
     });
     onBeforeUnmount(() => {
       if (ro) ro.disconnect();
-      window.removeEventListener('mousemove', onDragMove);
-      window.removeEventListener('mouseup', onDragEnd);
+      window.removeEventListener('mousemove', onSelMove);
+      window.removeEventListener('mouseup', onSelEnd);
       const wc = waveCanvas.value;
       if (wc) {
         wc.removeEventListener('wheel', onWheel);
-        wc.removeEventListener('mousedown', onDragStart);
+        wc.removeEventListener('mousedown', onSelStart);
       }
       const tc = trackCanvas.value;
       if (tc) tc.removeEventListener('wheel', onWheel);
@@ -544,12 +611,22 @@ export default {
 
     const rowCount = computed(() => props.signals.length);
 
+    /** 拖选选区矩形（position:fixed，拖选打标） */
+    const selBandStyle = computed(() => ({
+      left: `${sel.left}px`,
+      top: `${sel.top}px`,
+      width: `${sel.width}px`,
+      height: `${sel.height}px`,
+    }));
+
     return {
       wrapEl,
       tlCanvas,
       trackCanvas,
       waveCanvas,
       rowCount,
+      sel,
+      selBandStyle,
       renderFirstFrame,
       onTrackClick,
       onWaveClick,
@@ -596,5 +673,14 @@ export default {
 
 .wave-canvas:active {
   cursor: grabbing;
+}
+
+/* 拖选打标的选区高亮矩形：整列半透明主色，松手即建带时长事件 */
+.wave-sel-band {
+  position: fixed;
+  z-index: 5;
+  background: rgba(11, 140, 233, 0.18); /* --sv-primary 半透明 */
+  border: 1px solid var(--sv-primary);
+  pointer-events: none;
 }
 </style>

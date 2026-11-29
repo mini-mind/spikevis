@@ -299,26 +299,3 @@ export async function openNirFile(file) {
   return { doc, view, types, typeCheckOk: ok, typeCheckError: error, fileName };
 }
 
-/**
- * 导出"仅查看用"的 JSON:人类可读的模型摘要,不能作为 .nir 读回
- * (可往返的格式只有 HDF5 的 .nir;JSON 里数值是预览文本、不保 dtype 与原始位形)。
- * 返回 Blob。
- */
-export function exportViewJson(doc, view, fileName) {
-  const payload = {
-    _note: '此 JSON 仅用于查看,不可往返:本工具只接受 .nir(HDF5)文件的载入与导出;这里的数组是预览文本,不含 dtype 与原始数据。',
-    _fileName: fileName || 'model.nir',
-    _exportedAt: new Date().toISOString(),
-    version: doc.version,
-    summary: view.summary,
-    nodes: Object.fromEntries(Object.entries(view.nodes).map(([id, n]) => [id, {
-      type: n.type,
-      input: n.inputText,
-      output: n.outputText,
-      params: Object.fromEntries(n.params.map((p) => [p.key, p.preview])),
-      metadata: n.metadataText,
-    }])),
-    edges: view.edges,
-  };
-  return new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-}

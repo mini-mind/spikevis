@@ -17,7 +17,7 @@ export const dict = {
     create: '创建',
   },
 
-  // 空态格式信息卡（P5 产品化：NwbView / EegView 空态共用一块"支持的格式"简卡；
+  // 空态格式信息卡（NwbView / EegView 空态共用一块"支持的格式"简卡；
   // 格式名是语言中立词，两份字典给同一串，只翻译标题/标签/说明）
   formats: {
     title: '支持的格式',
@@ -27,25 +27,25 @@ export const dict = {
     dropNote: '拖入文件，自动进入对应视图',
   },
 
-  // 顶栏与汉堡菜单（Q2 精简）：菜单恰四条（打开/主页/语言/文档），
-  // 工具类条目（新建/连线/导出）进顶栏 route 工具区；undo/redo 走快捷键，无菜单文案。
+  // 顶栏：汉堡菜单已删（其面板项与顶栏通用区完全冗余），
+  // 左区只留品牌按钮；工具类条目（新建/连线/导出）在顶栏 route 工具区；
+  // undo/redo 走快捷键，无菜单文案。
   menu: {
-    title: '菜单',
     openFile: '打开文件…',
     home: '主页',
     language: 'English',
+    config: '配置',
     docs: '文档',
     // 顶栏 route 工具区条目
     newNode: '新建节点',
     connectMode: '连线模式',
     connectModeOff: '退出连线模式',
     exportNir: '导出 .nir',
-    exportJson: '导出 JSON',
     exportLabels: '导出打标结果',
     exportEvents: '导出标注 TSV',
   },
 
-  // 主页（Q3）：品牌副标题 + 四张格式卡片 + 规划中格式
+  // 主页：品牌副标题 + 四张格式卡片 + 规划中格式
   home: {
     subtitle: '浏览器里的神经生理与类脑全流程工具台，数据不上传',
     cardEeg: 'EEG 波形标注',
@@ -61,15 +61,9 @@ export const dict = {
     planned: '规划中格式 BrainVision · SNIRF/fNIRS · NeuroML',
   },
 
+  // 顶栏编辑器工具区的来源徽标（
+  // 状态条其余文案随状态条一起删除）
   status: {
-    modified: '已修改（未导出）',
-    clean: '与载入文件一致',
-    unvalidated: '未校验',
-    validated: '校验通过(形状推断 + 节点检查)',
-    invalid: '校验未过:{n} 个问题(导出被阻止)',
-    hint: 'Ctrl+点击多选 · Shift+点击连选 · 空白拖拽框选(Ctrl 按住=累加) · 中键拖拽平移 · Delete 删除选中 · 右键菜单编辑 · Ctrl+Z 撤销,Ctrl+Shift+Z 重做',
-    counts: '{nodes} 节点 / {edges} 边',
-    // 编辑器状态条的来源标注（P4 ONNX 导入轮）
     onnxSource: '由 ONNX 转换',
   },
 
@@ -102,7 +96,7 @@ export const dict = {
     clearLabel: '清除标签',
     nextUnlabeled: '下一个未打标（N）',
     allLabeled: '全部单元都已打标',
-    hotkeysHint: '1/2/3 打标 · 0 清除 · Ctrl+Z 撤销',
+    hotkeysHint: '1/2/3 打标 · 0 清除 · ↑/↓ 换单元 · Shift+←/→ 翻页 · Ctrl+Z 撤销',
     timeHint: '拖拽设时间窗 · 双击复位',
     exportLabels: '导出打标结果',
     exportEmptyTitle: '还没有任何打标',
@@ -112,7 +106,7 @@ export const dict = {
     exportFailed: '导出失败',
     tooManyUnits: '单元数 {n} 超过上限 2000，无法打开（画布高度上限）',
     fileTooLarge: '文件 {size} 超过硬上限 500 MB（浏览器内整读内存限制）',
-    // 注：units.issues 不在界面展示（B5 决定，G1 只承诺 /units 最小语义层；
+    // 注：units.issues 不在界面展示（/units 只承诺最小语义层；
     // 原预留的 data.loadNoteBad 死 key 已随该决定删除，理由见 DataView.vue 头注）。
     act: {
       label: '打标 {n} 个单元为 {label}',
@@ -120,7 +114,7 @@ export const dict = {
     },
   },
 
-  // EEG 波形浏览与标注视图（P4 EDF 线；打开/守卫/状态条/控件/事件标注/导出）
+  // EEG 波形浏览与标注视图（打开/守卫/状态条/控件/事件标注/导出）
   eeg: {
     app: {
       subtitle: 'EEG 波形浏览与标注',
@@ -163,11 +157,11 @@ export const dict = {
     trackEvents: '标注事件',
     panelTitle: '事件侧栏',
     userEventsTitle: '标注事件',
-    userEventsEmpty: '点击波形定位光标，按 1/2/3 插入事件',
+    userEventsEmpty: '点击波形定位光标，按 1/2/3 插入事件；水平拖选时间段创建带时长事件',
     annotationsTitle: 'EDF+ 注释（只读）',
     annotationsEmpty: '文件里没有 EDF+ 注释',
     listMore: '…还有 {n} 条未列出',
-    hotkeysHint: '1/2/3 插入事件 · 0 删除光标附近最近事件 · Ctrl+Z 撤销 · 滚轮/拖拽平移',
+    hotkeysHint: '1/2/3 插入事件 · 0 删光标附近 · 拖选时间段打标 · 点击事件附近删除 · ←/→ 滚动 · Shift+←/→ 翻页 · Home/End 窗宽 · Ctrl+Z 撤销 · 滚轮平移',
     exportEvents: '导出标注 TSV',
     exportEmptyTitle: '还没有任何标注',
     exportEmptyBody: '当前没有标注事件，仍要导出空的 TSV 吗？',
@@ -209,6 +203,12 @@ export const dict = {
     unknown: '未知',
     edgeIssueTooltip: '这条边两端类型不一致',
     infoSubgraphEdit: '子图内部编辑暂不支持;可右键该节点选"展开到当前层"还原为普通节点',
+    // 节点搜索条与内部剪贴板（Ctrl+C/V/D）
+    searchPlaceholder: '搜索节点名…',
+    searchMatches: '{n} 个匹配',
+    copyNothing: '先选中节点再复制',
+    pasteEmpty: '剪贴板为空，先复制节点',
+    copied: '已复制 {n} 个节点',
   },
 
   sidebar: {
@@ -245,11 +245,11 @@ export const dict = {
   about: {
     title: '关于',
     tagline: '在浏览器里查看并精确编辑 NIR（脉冲网络交换格式）模型。',
-    // 产品副标题（P5 四格式口径：EEG/NWB/NIR/ONNX 一句话说全）
+    // 产品副标题（四格式口径：EEG/NWB/NIR/ONNX 一句话说全）
     subtitle: '浏览器里的神经数据工具台：EEG 波形标注 · NWB 放电打标 · NIR 模型编辑 · ONNX 导入',
     version: '版本 1.2.0',
     details: '功能与支持的节点类型',
-    featureFiles: '支持 .nir / .h5 / .hdf5 / .json 格式，可拖拽上传',
+    featureFiles: '支持 .nir / .h5 / .hdf5 格式，可拖拽上传',
     featureGraph: '交互式网络图：缩放、拖动、右键编辑',
     featureParams: '节点参数查看与就地修改',
     featureExport: '导出前校验，保证官方库可读回',
@@ -269,7 +269,7 @@ export const dict = {
     licenseHdf5: 'HDF5 库 — 版权声明与许可条款（原文）',
   },
 
-  // 文档弹窗（Q2，合并原帮助弹窗与关于弹窗）：六标签结构——快速上手 / EEG / NWB /
+  // 文档弹窗：六标签结构——快速上手 / EEG / NWB /
   // NIR 编辑器 / ONNX 导入 / 关于与许可。各线说明沿用原 help.* 的措辞（入口措辞从
   // "菜单"改为"顶栏"）；关于标签沿用 about.* 的键（内容并入本弹窗，键保留原前缀）。
   docs: {
@@ -285,14 +285,13 @@ export const dict = {
     modeEditor: '编辑器模式：在浏览器里打开并精确编辑 NIR（脉冲网络交换格式）模型。',
     modeData: '数据打标模式：打开本地 NWB 放电数据，给单元打 good / mua / noise 标签。',
     modeEeg: 'EEG 波形模式：打开本地 EDF / BDF 脑电数据，浏览多通道波形并插入标注事件。',
-    autoRoute: '打开文件会自动识别类型并选择对应视图：.nir / .json 进编辑器（.onnx 导入后转换进编辑器），.nwb 进数据打标，.edf / .bdf / .rec 进 EEG 波形，.h5 / .hdf5 与未知类型按文件内容识别。',
+    autoRoute: '打开文件会自动识别类型并选择对应视图：.nir 进编辑器（.onnx 导入后转换进编辑器），.nwb 进数据打标，.edf / .bdf / .rec 进 EEG 波形，.h5 / .hdf5 与未知类型按文件内容识别。',
     privacy: '隐私：文件只在你的浏览器里处理，不上传。',
-    // 快速上手：三线快捷键总表（行 = 按键，列 = EEG / NWB / NIR 编辑器；无语义写"—"）
-    keysTitle: '快捷键（三线对照）',
+    // 快速上手：快捷键总表（按线分组全集，键位单一事实源在 src/io/keymaps.js，
+    // 本节是它的展示面文案；组键经 DocsDialog 动态渲染，一致性由 appShell 测试锁定）
+    keysTitle: '快捷键总表',
     keysColKey: '按键',
-    keysColEeg: 'EEG',
-    keysColNwb: 'NWB',
-    keysColNir: 'NIR 编辑器',
+    keysColAction: '功能',
     keysUndo: '撤销',
     keysRedo: '重做',
     keys1Eeg: '光标处插入伪迹事件',
@@ -304,34 +303,70 @@ export const dict = {
     keys3Nwb: '选中的单元打 noise 标签',
     keys0Nwb: '清除选中单元的标签',
     keysNNwb: '跳到下一个未打标单元',
+    // 快捷键总表的分组标题
+    keysGroupGlobal: '全局（所有视图）',
+    keysGroupEditor: 'NIR 编辑器',
+    keysGroupEeg: 'EEG 波形',
+    keysGroupNwb: 'NWB 打标',
+    // 全局键功能文案
+    kGlobalDocs: '打开文档弹窗（定位到本快捷键总表）',
+    kGlobalOpen: '打开文件（自动识别类型）',
+    kGlobalExport: '导出当前视图（编辑器导 .nir；NWB 导打标结果；EEG 导标注 TSV）',
+    kGlobalEscape: '退出连线模式 / 关右键菜单（弹窗打开时先关弹窗）',
+    // 编辑器键功能文案
+    kEditorZoomIn: '缩放放大',
+    kEditorZoomOut: '缩放缩小',
+    kEditorZoomReset: '缩放 100%',
+    kEditorFitAll: 'Fit 全景',
+    kEditorFitSelection: '缩放到选中（无选中等同全景）',
+    kEditorSelectAll: '全选节点',
+    kEditorCopy: '复制选中节点（含节点间边，内部剪贴板）',
+    kEditorPaste: '粘贴（落当前层，+24px 错开防重叠）',
+    kEditorDuplicate: '原位复制选中',
+    kEditorDelete: '删除选中节点/边',
+    kEditorEditSelected: '编辑选中节点（打开/聚焦侧栏，多选取首个）',
+    kEditorSearch: '搜索节点（输入实时高亮，Enter 选中首个并居中）',
+    kEditorNewNode: '新建节点对话框',
+    // EEG 键功能文案
+    kEegScrollLeft: '时间窗左滚 1/10 屏',
+    kEegScrollRight: '时间窗右滚 1/10 屏',
+    kEegPagePrev: '上一屏（整窗翻页）',
+    kEegPageNext: '下一屏（整窗翻页）',
+    kEegWindowNarrow: '时间窗缩短一档（每屏秒数降）',
+    kEegWindowWiden: '时间窗加长一档（每屏秒数升）',
+    // NWB 键功能文案
+    kNwbUnitPrev: '选中上一个单元（列表滚动跟随）',
+    kNwbUnitNext: '选中下一个单元（列表滚动跟随）',
+    kNwbPagePrev: '光栅时间窗上一页',
+    kNwbPageNext: '光栅时间窗下一页',
     // EEG 标签（原帮助 EEG 段平铺）
     eegTitle: 'EEG 波形模式',
     eegOpen: '打开本地 EDF / BDF：顶栏"打开文件…"或把文件拖进来都会自动识别类型（.edf / .bdf / .rec 直接进 EEG 视图）；上限 1 GB、512 路信号，超限报错打不开。',
-    eegNavigate: '波形浏览：顶部时间轨与事件轨固定，下方各通道一行堆叠显示；滚轮或左右拖拽平移时间窗，"每屏秒数"缩放时间，灵敏度（µV/格）控制幅度，可勾"负向上"按临床惯例显示。',
+    eegNavigate: '波形浏览：顶部时间轨与事件轨固定，下方各通道一行堆叠显示；滚轮平移时间窗，"每屏秒数"缩放时间（Home / End 缩放一档），灵敏度（µV/格）控制幅度，可勾"负向上"按临床惯例显示。',
     eegLazy: '大文件按窗懒加载：只读取当前时间窗的数据，移动窗口才读新数据，整文件不进内存；数据比像素密时按像素列取最小/最大抽稀，波形包络不失真。',
-    eegHotkeys: '快捷键标注：点击波形定位光标后，1 = 伪迹，2 = 棘波，3 = 标记，0 = 删除光标附近最近一个标注事件。',
-    eegEvents: '事件轨：视图顶部同时显示 EDF+ 注释（只读）与你插入的标注事件，两种样式区分；右侧栏可逐条查看与点击跳转。',
-    eegExport: '导出：右侧栏"导出标注 TSV"下载 <原文件名>_events.tsv（onset_s + label 两列，只含你的标注事件，不含 EDF+ 注释）。',
+    eegHotkeys: '快捷键标注：点击波形定位光标后，1 = 伪迹，2 = 棘波，3 = 标记，0 = 删除光标附近最近一个标注事件；波形区水平拖选时间段松手 = 以最近使用的标签创建带时长事件（1/2/3 更新该标签），点击已有事件附近（±0.5s）或 Alt+点击 = 删除该事件；←/→ 滚动 1/10 屏，Shift+←/→ 整屏翻页，Home / End 调时间窗宽。',
+    eegEvents: '事件轨：视图顶部同时显示 EDF+ 注释（只读）与你插入的标注事件，两种样式区分；带时长的事件画成色条；右侧栏可逐条查看与点击跳转。',
+    eegExport: '导出：右侧栏"导出标注 TSV"下载 <原文件名>_events.tsv（onset_s + duration_s + label 三列，duration 空串 = 点事件；只含你的标注事件，不含 EDF+ 注释）。',
     eegUndo: '撤销重做：Ctrl+Z / Ctrl+Shift+Z。',
     // NWB 标签（原帮助数据打标段平铺）
     nwbTitle: '数据打标模式',
     nwbOpen: '打开本地 NWB：顶栏"打开文件…"或把文件拖进来都会自动识别类型（.nwb 直接进打标，.h5 / .hdf5 按内容识别）；上限 500 MB、2000 个单元，超限报错打不开。',
     nwbSync: '列表与光栅同滚动：左侧单元列表与右侧放电光栅同步定位，点单元看放电、打标。',
-    nwbHotkeys: '快捷键打标：1 = good，2 = mua，3 = noise，0 = 清除标签。',
+    nwbHotkeys: '快捷键打标：1 = good，2 = mua，3 = noise，0 = 清除标签；↑/↓ 选上/下一个单元（列表滚动跟随），Shift+←/→ 光栅时间窗整页翻。',
     nwbNext: 'N = 跳到下一个未打标单元。',
-    nwbTimeWindow: '时间窗：在光栅上拖拽选时间窗，双击复位。',
+    nwbTimeWindow: '时间窗：在光栅上拖拽选时间窗，双击复位，Shift+←/→ 整页翻。',
     nwbExport: '导出：打包 phy 兼容会话包 zip（10 个文件），可在 phy / SpikeInterface 打开。',
     nwbUndo: '撤销重做：Ctrl+Z / Ctrl+Shift+Z。',
     // NIR 编辑器标签（原帮助编辑器段平铺）
     nirTitle: '编辑器模式',
-    nirFiles: '打开 / 保存：顶栏"打开文件…"自动识别类型（.nir / .h5 / .hdf5 / .json 都能打开）；顶栏"导出 .nir"保存（校验通过才允许导出）；"导出 JSON"仅供查看、不可往返。',
-    nirCanvas: '画布编辑：右键空白处新建节点；连线模式或右键"从此节点连线"连线；Ctrl+点选多个节点后右键"编成一组"；右键节点"通道剪枝"；Delete 删除选中；Ctrl+Z / Ctrl+Shift+Z 撤销重做。',
-    nirLanguage: '双语切换：顶栏或菜单里点 English / 中文 即时切换界面语言。',
-    // ONNX 导入标签（Q2 新增该线帮助：打开 -> 对话框选项 -> 转换进编辑器 -> 不支持算子会列出）
+    nirFiles: '打开 / 保存：顶栏"打开文件…"自动识别类型（.nir / .h5 / .hdf5 都能打开）；顶栏"导出 .nir"或 Ctrl+S 保存（校验通过才允许导出）。',
+    nirCanvas: '画布编辑：右键空白处或双击空白处、或按 N 新建节点；连线模式或右键"从此节点连线"连线；Ctrl+点选多个节点后右键"编成一组"；右键节点"通道剪枝"；Delete 删除选中；Ctrl+A 全选，Ctrl+C / Ctrl+V 复制粘贴（内部剪贴板，含节点间边），Ctrl+D 原位复制；Enter 编辑选中节点；Ctrl+F 搜索节点；Ctrl+= / Ctrl+- / Ctrl+0 缩放，Shift+1 全景，Shift+2 缩放到选中；Ctrl+Z / Ctrl+Shift+Z（或 Ctrl+Y）撤销重做。',
+    nirLanguage: '双语切换：顶栏右侧点 English / 中文 即时切换界面语言。',
+    // ONNX 导入标签：打开 -> 对话框选项 -> 转换进编辑器 -> 不支持算子会列出
     onnxTitle: 'ONNX 导入',
     onnxOpen: '打开 .onnx 文件：顶栏"打开文件…"或把文件拖进窗口都会自动识别（.onnx 进导入流程）。',
     onnxDialog: '导入对话框：选择 ReLU 的处理方式（映射为阈值单元，或转为脉冲神经元并调阈值电压与时间常数），面板同时列出可导入的算子范围。',
-    onnxConvert: '点"转换并打开"后直接进编辑器，状态条会标注"由 ONNX 转换"；转换结果与其他模型一样可编辑、可导出。',
+    onnxConvert: '点"转换并打开"后直接进编辑器，顶栏工具区会标注"由 ONNX 转换"；转换结果与其他模型一样可编辑、可导出。',
     onnxUnsupported: '遇到暂不支持的算子（如 MaxPool、Softmax、BatchNorm 等）会明确列出原因，模型不会载入；可先在训练侧替换或折叠这些算子再导入。',
   },
 
@@ -437,9 +472,10 @@ export const dict = {
     pruneChannels: '通道剪枝 {node}(保留 {count} 个通道)',
     group: '编成一组 {name}',
     ungroup: '展开子图 {node}',
+    pasteNodes: '粘贴 {n} 个节点',
   },
 
-  // ONNX 导入对话框（P4 交付物 B；支持范围读 core/onnx/map.js，错误文案经 io/onnxImport.js）
+  // ONNX 导入对话框（支持范围读 core/onnx/map.js，错误文案经 io/onnxImport.js）
   onnx: {
     title: '导入 ONNX 模型',
     fileName: '文件',
@@ -486,7 +522,7 @@ export const dict = {
   },
 
   msg: {
-    loadFirst: '请先载入 .nir 模型(JSON 视图不支持编辑)',
+    loadFirst: '请先载入 .nir 模型',
     loadFirstShort: '请先载入 .nir 模型',
     loadFirstModel: '请先载入模型',
     opNotApplied: '操作未执行',
@@ -498,12 +534,10 @@ export const dict = {
     emptyParse: '文件解析结果为空',
     loadNoteBad: '（形状推断未完全通过:{reason};已按字段推导显示）',
     loaded: '已载入 {name}:{nodes} 个节点、{edges} 条边{note}',
-    noExportDoc: '当前没有可导出的模型(JSON 视图不参与导出)',
+    noExportDoc: '当前没有可导出的模型',
     exportBlocked: '校验未过,导出被阻止({n} 个问题):{reasons}{more}',
     exported: '已导出 {name}(校验通过,官方 nir 库可读回)',
     exportFailed: '导出失败',
-    noExportJson: '当前没有可导出的模型',
-    exportedJson: '已导出 {name}(仅供查看,不能作为 .nir 读回)',
     invalidFile: '请拖拽有效的文件',
     parseFailed: '文件解析失败',
     // 自动识别轮：嗅探路由的文件 NIR 也读不开时的统一报错（任务书定名）

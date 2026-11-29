@@ -1,5 +1,5 @@
 /**
- * ONNX 导入的用户侧装配（P4 交付物 B）：错误对象 -> 双语文案行。
+ * ONNX 导入的用户侧装配：错误对象 -> 双语文案行。
  *
  * 核心层（src/core/onnx/）只抛 OnnxConversionError{code, params, message}（message
  * 是中文正典）；本模块按 code 出当前语言的文案，并把 params.ops / dtype / tensor

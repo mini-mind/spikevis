@@ -325,6 +325,25 @@ export default {
       });
     }
 
+    /**
+     * 时间窗整页翻（Shift+←/→；dir = -1 上一页 / +1 下一页）：
+     * 窗宽不变、起点平移一个窗宽，钳制在 [0, 时长-窗宽]；到头不动返回 false。
+     * 经 NwbView.pageRaster（App 键位分派）转交进来。
+     */
+    function pageWindow(dir) {
+      const dur = props.durationS > 0 ? props.durationS : 1;
+      const span = Math.max(1e-9, win.t1 - win.t0);
+      const maxStart = Math.max(0, dur - span);
+      let a = win.t0 + (dir > 0 ? 1 : -1) * span;
+      a = Math.max(0, Math.min(maxStart, a));
+      if (Math.abs(a - win.t0) < 1e-9) return false;
+      win.t0 = a;
+      win.t1 = a + span;
+      drawRaster();
+      drawTimeline();
+      return true;
+    }
+
     // ---- 拖拽设窗 / 单击选行 / 双击复位 ----
 
     function onMouseDown(e) {
@@ -445,6 +464,7 @@ export default {
       renderFirstFrame,
       fullRedraw,
       setWindow,
+      pageWindow,
     };
   },
 };

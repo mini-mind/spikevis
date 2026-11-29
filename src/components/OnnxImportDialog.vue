@@ -66,7 +66,7 @@
 
 <script>
 /**
- * OnnxImportDialog：ONNX 导入选项对话框（P4 交付物 B；模式仿 PruneDialog）。
+ * OnnxImportDialog：ONNX 导入选项对话框（模式仿 PruneDialog）。
  *
  * 职责：
  *  - 选项：ReLU 处理（默认"映射为阈值单元 Threshold"，可切"转为脉冲神经元 LIF"）；

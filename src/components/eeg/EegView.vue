@@ -22,7 +22,7 @@
         <div class="ev-hint">{{ t('eeg.dropHint') }}</div>
         <div class="ev-hint ev-hint-strong">{{ t('eeg.dropPrivacy') }}</div>
         <div class="ev-hint">{{ t('eeg.dropLimit') }}</div>
-        <!-- 支持的格式信息卡（P5 产品化）：与 NwbView 空态同款，已支持 + 规划中两行 -->
+        <!-- 支持的格式信息卡：与 NwbView 空态同款，已支持 + 规划中两行 -->
         <div class="ev-formats">
           <div class="ev-formats-title">{{ t('formats.title') }}</div>
           <div class="ev-formats-list">{{ t('formats.list') }}</div>
@@ -37,7 +37,7 @@
       <input
         ref="fileInput"
         type="file"
-        accept=".nir,.nwb,.hdf5,.h5,.json,.edf,.bdf,.rec,.onnx"
+        accept=".nir,.nwb,.hdf5,.h5,.edf,.bdf,.rec,.onnx"
         style="display: none"
         @change="onFileSelect"
       />
@@ -83,6 +83,8 @@
           @cursor="onCursor"
           @window-error="onWindowError"
           @decim="onDecim"
+          @segment="onSegmentSelect"
+          @remove-event="onRemoveEventNear"
         />
         <EventPanel
           :events="events"
@@ -98,7 +100,7 @@
 
 <script>
 /**
- * EegView：EDF 线页壳（P4；页壳契约对齐 NwbView）。
+ * EegView：EDF 线页壳（页壳契约对齐 NwbView）。
  *
  * 职责：
  *  - 空态（品牌 + 拖拽提示）与"已打开"布局（状态条 / 控件行 / WaveView / EventPanel）；
@@ -110,10 +112,16 @@
  *  - 会话生命周期：换文件先 close 旧会话（worker terminate），组件卸载再兜底；
  *    KeepAlive 保活（切走不丢会话，回来自动重画）；
  *  - 事件标注：eventStore（src/core/edf/eventStore.js，自含快照撤销栈）驱动
- *    事件轨与侧栏同步；1/2/3 在光标处插入 artifact/spike/mark，0 删光标附近
- *    最近事件，Ctrl+Z/Ctrl+Shift+Z 撤销重做（App 按 route 分派进来）；
- *  - 导出（任务书 B 导出 TSV）：用户标注 onset_s + label 两列 -> Blob 下载
- *    <原文件名>_events.tsv（不含 EDF+ 注释）；零标注先弹确认框；
+ *    事件轨与侧栏同步；1/2/3 在光标处插入 artifact/spike/mark（点事件），0 删光标
+ *    附近最近事件，Ctrl+Z/Ctrl+Shift+Z 撤销重做（App 按 route 分派进来）；
+ *  - 拖选打标：WaveView 波形区水平拖选时间段 -> 以"最近一次使用的标签"
+ *    （1/2/3 更新记忆，初始"标记"）创建带时长事件；点击已有事件附近（±0.5s）
+ *    或 Alt+点击删除该事件；
+ *  - 视口快捷键：←/→ 时间窗滚动 1/10 屏、Shift+←/→ 整屏翻页、Home/End
+ *    时间窗宽缩放一档（与控件行按钮同一语义）；
+ *  - 导出（TSV 三列）：onset_s + duration_s + label ->
+ *    Blob 下载 <原文件名>_events.tsv（duration 空串 = 点事件；不含 EDF+ 注释）；
+ *    零标注先弹确认框；
  *  - label-state 上报（喂菜单的撤销/重做读数与导出可用态）；
  *  - 预打点（perfLog 头注释口径）：openMs（文件确认 -> meta 就绪 + 首窗请求）、
  *    eventMs（插删事件 -> 事件轨重绘 + 侧栏刷新完成回调）；firstFrameMs 与
@@ -132,14 +140,18 @@ const WINDOW_PRESETS = [1, 2, 5, 10, 20, 60, 120, 300];
 /** 默认时间窗宽（秒/屏；超文件时长时钳到时长） */
 const DEFAULT_WINDOW_S = 10;
 
-/** 事件标签 -> 快捷键位（App 层 EDF 键位表的语义来源；1/2/3 顺序与 NwbView 对齐） */
+/** 事件标签 -> 快捷键位（键位表在 src/io/keymaps.js 的 edf 组；1/2/3 顺序与 NwbView 对齐） */
 export const EVENT_KEYS = { 1: 'artifact', 2: 'spike', 3: 'mark' };
+/** 拖选打标默认标签（"最近一次使用的标签"记忆的初始值 = 标记） */
+const DEFAULT_LAST_LABEL = 'mark';
+/** 点击删事件的"附近"半径（秒；与 WaveView 的手势判定同值） */
+const EVENT_CLICK_DELETE_TOLERANCE_S = 0.5;
 
 export default {
   name: 'EegView',
   components: { WaveView, EventPanel },
   // request-open：空态"打开文件…"按钮选中的原始 File 上报给 App 统一路由；
-  // label-state：eventStore 撤销/重做读数与有无文件状态上报（喂 FunctionMenu props）
+  // label-state：eventStore 撤销/重做读数与有无文件状态上报（喂 AppTopBar 顶栏工具区 props）
   emits: ['label-state', 'request-open'],
   setup(props, { emit }) {
     const fileInput = ref(null);
@@ -202,7 +214,7 @@ export default {
 
     // ---- 标注事件状态（镜像 + 菜单状态上报）----
 
-    /** 撤销/重做 + 有无文件的状态上报（App 按 route 喂给 FunctionMenu；hasFile 管导出条目可用态） */
+    /** 撤销/重做 + 有无文件的状态上报（App 按 route 喂给 AppTopBar；hasFile 管导出条目可用态） */
     const emitLabelState = () => {
       emit('label-state', {
         canUndo: !!(eventStore && eventStore.canUndo()),
@@ -344,15 +356,45 @@ export default {
       });
     };
 
-    /** 在当前光标时间点插入事件（1/2/3；无会话时静默返回） */
+    /** 在当前光标时间点插入事件（1/2/3；无会话时静默返回；同时更新"最近使用的标签"记忆） */
     const insertEvent = (label) => {
       if (!eventStore) return;
       const tMark = performance.now(); // eventMs 打点起点
+      lastEventLabel.value = label;
       try {
         eventStore.add(cursorS.value, label);
         afterSyncPainted(tMark, 'eventMs');
       } catch (e) {
         console.error('[eeg-view] 插入事件失败:', e);
+      }
+    };
+
+    // ---- 拖选打标：WaveView 手势 -> 带时长事件 / 点击删附近事件 ----
+
+    /** 最近一次使用的标签（拖选打标用；1/2/3 快捷键更新记忆，初始"标记"） */
+    const lastEventLabel = ref(DEFAULT_LAST_LABEL);
+
+    /** 波形区水平拖选时间段松手：以最近使用的标签创建带时长事件（页壳钳制边界） */
+    const onSegmentSelect = ({ startS, endS }) => {
+      if (!eventStore) return;
+      const tMark = performance.now();
+      const a = Math.max(0, Math.min(Number(startS) || 0, Number(endS) || 0));
+      const b = Math.min(durationS.value, Math.max(Number(startS) || 0, Number(endS) || 0));
+      if (!(b - a > 1e-6)) return; // 拖选被钳成零长：不产生事件
+      try {
+        eventStore.add(a, lastEventLabel.value, b - a);
+        afterSyncPainted(tMark, 'eventMs');
+      } catch (e) {
+        console.error('[eeg-view] 拖选插入事件失败:', e);
+      }
+    };
+
+    /** 点击已有事件附近（±0.5s，Alt+点击同）：删除最近的事件；容差外无事件 = 静默不动 */
+    const onRemoveEventNear = ({ onsetS }) => {
+      if (!eventStore) return;
+      const removed = eventStore.removeNearest(Number(onsetS) || 0, EVENT_CLICK_DELETE_TOLERANCE_S);
+      if (removed) {
+        afterSyncPainted(performance.now(), 'eventMs');
       }
     };
 
@@ -401,6 +443,23 @@ export default {
     const pageNext = () => {
       winStartS.value = clampStart(winStartS.value + windowS.value * 0.8);
     };
+    /** ←/→：时间窗滚动 1/10 屏（dir = -1 左 / +1 右） */
+    const scrollWindow = (dir) => {
+      winStartS.value = clampStart(winStartS.value + dir * (windowS.value / 10));
+    };
+    /** Home：时间窗缩短一档（"每屏秒数"预设里取小于当前窗宽的最大档） */
+    const windowNarrow = () => {
+      const smaller = WINDOW_PRESETS.filter((w) => w < windowS.value);
+      if (smaller.length === 0) return;
+      windowS.value = smaller[smaller.length - 1];
+    };
+    /** End：时间窗加长一档（预设里取大于当前窗宽的最小档；起点钳制在界内） */
+    const windowWiden = () => {
+      const larger = WINDOW_PRESETS.filter((w) => w > windowS.value);
+      if (larger.length === 0) return;
+      windowS.value = larger[0];
+      winStartS.value = clampStart(winStartS.value);
+    };
     /** 光标钳制：[0, durationS] */
     const onCursor = (t) => {
       cursorS.value = Math.max(0, Math.min(durationS.value, Number(t) || 0));
@@ -426,8 +485,9 @@ export default {
 
     // ---- 导出（任务书 B：用户标注 TSV；不含 EDF+ 注释）----
 
-    /** 导出标注：onset_s + label 两列 TSV -> Blob 下载 <原文件名>_events.tsv。
-        零标注先弹确认框（NwbView 同款保护）；导出中防重入。 */
+    /** 导出标注：onset_s + duration_s + label 三列 TSV -> Blob 下载 <原文件名>_events.tsv。
+        duration 空串 = 点事件（拖选打标产生的带时长事件）。零标注先弹确认框
+        （NwbView 同款保护）；导出中防重入。 */
     const exportEvents = async () => {
       if (!eventStore || exporting.value) return;
       const list = eventStore.snapshot();
@@ -443,10 +503,11 @@ export default {
       }
       exporting.value = true;
       try {
-        // 表头 + 两列数据；onsetS 定点 6 位小数去掉浮点噪声
-        const rows = [['onset_s', 'label']];
+        // 表头 + 三列数据；onsetS/durationS 定点 6 位小数去掉浮点噪声
+        const rows = [['onset_s', 'duration_s', 'label']];
         for (const ev of list) {
-          rows.push([String(Number(ev.onsetS.toFixed(6))), ev.label]);
+          const dur = ev.durationS != null ? String(Number(ev.durationS.toFixed(6))) : '';
+          rows.push([String(Number(ev.onsetS.toFixed(6))), dur, ev.label]);
         }
         const tsv = rows.map((r) => r.join('\t')).join('\n');
         const baseName = fileName.value.replace(/\.[^.]*$/, '');
@@ -517,6 +578,9 @@ export default {
       // 标注动作（App.vue 快捷键/菜单经模板 ref 调用；EVENT_KEYS 是键位语义表）
       insertEvent,
       removeNearestEvent,
+      // 拖选打标：WaveView 手势上报的处理入口
+      onSegmentSelect,
+      onRemoveEventNear,
       undoEventAction,
       redoEventAction,
       // 视口与导出（模板事件 + 菜单导出条目经 App handleExportData 能力探测调用）
@@ -526,6 +590,9 @@ export default {
       onDecim,
       pagePrev,
       pageNext,
+      scrollWindow,
+      windowNarrow,
+      windowWiden,
       jumpTo,
       exportEvents,
     };
@@ -620,7 +687,7 @@ export default {
   color: var(--sv-text-regular);
 }
 
-/* 支持的格式信息卡（P5 产品化）：与 NwbView 空态同款，只排版式不堆装饰 */
+/* 支持的格式信息卡：与 NwbView 空态同款，只排版式不堆装饰 */
 .ev-formats {
   margin-top: 10px;
   padding: 12px 24px;

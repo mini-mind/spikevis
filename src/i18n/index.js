@@ -4,7 +4,7 @@
  * 用法：
  *   import { t, tv, locale, setLocale, tOp, tNote } from '../i18n/index.js'
  *   t('menu.openFile')                       // 普通界面文案
- *   t('status.invalid', { n: 2 })            // 带占位符 {n}
+ *   t('msg.exportBlocked', { n: 2 })         // 带占位符 {n}
  *   tv(issue)                                // 核心层结构化文案：优先 code+params，回退原文
  *   tOp('LIF')                               // 算子短名（缺类型时回退类型名本身）
  *   tNote('LIF')                             // 类型一句话说明（缺类型时回退空串）
