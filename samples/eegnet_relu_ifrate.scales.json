@@ -1,0 +1,22 @@
+{
+  "mode": "if-rate",
+  "T": 32,
+  "dt": 1,
+  "nodes": {
+    "_act1_Relu": {
+      "lambda": 6.456367608547214,
+      "T": 32,
+      "dt": 1,
+      "onnxNode": "/act1/Relu"
+    },
+    "_act2_Relu": {
+      "lambda": 10.013007591247561,
+      "T": 32,
+      "dt": 1,
+      "onnxNode": "/act2/Relu"
+    }
+  },
+  "outputScales": {
+    "logits": 1
+  }
+}
