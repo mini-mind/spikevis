@@ -1,0 +1,73 @@
+# spikevis-server：本机仿真服务（浏览器界面 ↔ 各脉冲网络框架的统一入口）。
+# 独立于仓库根的测试环境（那里只有 nir/numpy 等），torch 与各框架只装在这里。
+# 启动：uv run spikevis-server   （可选后端：uv sync --group backends）
+[project]
+name = "spikevis-server"
+version = "0.1.0"
+description = "Local simulation server for Spike Vis: run NIR graphs on multiple spiking-neural-network frameworks"
+requires-python = ">=3.12"
+dependencies = [
+    "nir==1.0.8",
+    "numpy",
+    "h5py",
+    "starlette>=0.37",
+    "uvicorn>=0.30",
+    "torch>=2.7",
+]
+
+# 显式指定只打包 spikevis_server 一个模块：envs/ 下是独立环境（各自有 pyproject），不能被当成包
+[build-system]
+requires = ["uv_build>=0.8.0,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "spikevis_server"
+module-root = ""
+
+[project.scripts]
+spikevis-server = "spikevis_server.__main__:main"
+
+[dependency-groups]
+# 各脉冲网络框架都是可选后端：装不上不影响服务启动（能力表里显示"未安装"）
+backends = [
+    "norse",
+    "snntorch",
+    "sinabs",
+    "spikingjelly>=2.1.0",
+    "rockpool>=3.1.0",
+    "nengo>=4.1.0",
+    "spyx>=0.1.20",
+    "brian2>=2.9.0",
+    "jaxsnn>=0.3.0",
+]
+decoding = [
+    "braindecode>=2.0.0",
+    "mne>=1.12.1",
+    "onnx<1.18",
+    "scikit-learn>=1.9.1",
+]
+dev = [
+    "pynwb>=4.2.0",
+    "pytest>=8",
+]
+
+[tool.uv]
+package = true
+# 默认就装上后端与解码组：否则每次 uv add/remove 之后的自动同步会把不在默认组里的包卸掉
+default-groups = ["backends", "decoding", "dev"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]
+
+# 镜像：默认源走阿里云 PyPI 镜像，torch 走上交镜像（阿里云的 torch 目录是网页不是
+# 标准索引，uv 读不了）。海外源在国内只有一百多 KB/s，3.6GB 的 CUDA 依赖要下数小时。
+# 换源只改这两行 url，然后 uv lock && uv sync。
+[[tool.uv.index]]
+name = "aliyun-pypi"
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://mirror.sjtu.edu.cn/pytorch-wheels/cu128/"
+explicit = true

@@ -1,0 +1,15 @@
+# SpiNNaker2 后端的独立环境：上游把 nir 钉在 <=1.0.4，与主环境的 nir 1.0.8 冲突，
+# 所以单独建环境、由服务以子进程方式调用。包只在 GitLab 上（PyPI 与国内镜像都没有）。
+[project]
+name = "spikevis-env-spinnaker2"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["spinnaker2 @ git+https://gitlab.com/spinnaker2/py-spinnaker2.git", "numpy"]
+
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+name = "aliyun-pypi"
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true

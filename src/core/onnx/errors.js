@@ -13,6 +13,8 @@
  * - unsupported-feature   明确不做的 ONNX 特性（segment 分块存储、sparse_initializer 等）
  * - attr-unsupported      算子属性取值超出可映射范围（transA=1、非 same/valid 的 pads 等）
  * - add-not-fusable       Add 无法按 bias 融合模式并入前驱 MatMul/Gemm
+ * - bn-unfoldable         BatchNormalization 不满足推理折叠前提（非 1:1 消费、前驱不可折叠、
+ *                          参数非常量/缺项、training_mode 等），params.{node, reason}
  * - matmul-nonconst-weight MatMul/Gemm 的权重输入不是常量 initializer
  * - unsupported-pattern   图模式超出受限子集（常量被当激活用、多输出等）
  * - shape-failed          需要形状的地方推不出来（批量剥离后的形状未知等）

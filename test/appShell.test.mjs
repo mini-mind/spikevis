@@ -226,7 +226,7 @@ test('旧产品名零残留（用户可见品牌位置抽查）', () => {
 });
 
 test('空态品牌字：两个视图的空态都是 Spike + Vis，无独立 VIS/NIR 字块', () => {
-  const canvas = read('src/components/NetworkCanvas.vue');
+  const canvas = read('src/components/editor/NetworkCanvas.vue');
   assert.match(canvas, /<span class="logo-text">Spike<\/span>/);
   assert.match(canvas, /<span class="logo-text">Vis<\/span>/);
   assert.ok(!/>VIS</.test(canvas), 'NetworkCanvas 空态还有独立 VIS 字块');

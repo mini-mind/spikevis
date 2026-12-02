@@ -32,6 +32,8 @@ function linesForCode(code, params) {
       return [t('onnx.errAttrUnsupported', { op: String(params.op ?? '?'), attr: String(params.attr ?? '?') })];
     case 'add-not-fusable':
       return [t('onnx.errAddNotFusable')];
+    case 'bn-unfoldable':
+      return [t('onnx.errBnUnfoldable')];
     case 'matmul-nonconst-weight':
       return [t('onnx.errMatmulNonconstWeight')];
     case 'unsupported-pattern':

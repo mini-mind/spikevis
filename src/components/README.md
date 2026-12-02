@@ -1,9 +1,12 @@
 # 组件说明
 
-界面组件分三组：编辑器线的组件放在本目录根下，数据线的组件按线收在 `nwb/` 与 `eeg/` 子目录，
-主页在 `home/`。route（'home' | 'editor' | 'nwb' | 'edf'）在 `App.vue`，各线的页壳挂载、
-撤销/重做、全局快捷键、文件装载都从 `App.vue` 的 `ROUTE_CONFIGS` 映射表查表分派——
-新增一条数据线不改这里的硬编码分支（接入方式见 `docs/DEVELOPMENT.md` 架构总览）。
+界面组件按功能模块分目录（editor/ sim/ nwb/ eeg/ home/），每模块一个对外入口
+`index.js`——模块内部文件不对外，模块之间不互相 import（跨模块通信只经 `src/app`
+的具名服务，依赖规则见 `docs/dev/README.md`）。本目录根只留壳组件
+（AppTopBar/DocsDialog）与共享小件（perfLog）。route（'home' | 'editor' | 'nwb' | 'edf'）
+在 `App.vue`（装配层），各线的页壳挂载、撤销/重做、全局快捷键、文件装载都从
+`ROUTE_CONFIGS` 映射表（在 `src/app/composables/useViewRouter.js`）查表分派——
+新增一条数据线不改这里的硬编码分支（接入方式见 `docs/dev/README.md` 架构总览）。
 
 ## 顶栏与主页（本目录根）
 
@@ -25,29 +28,41 @@ window 机读句柄按线分槽
 ## 主页（home/ 子目录）
 
 ### home/HomeView.vue
-主页：上部品牌区（logo + 产品名 + 副标题）+ 四张格式卡片（EEG / NWB / NIR / ONNX，
-真实视图截图作背景带），每卡片"试试示例"按钮 fetch `public/samples/` 内置样例后
-走 App 统一文件路由（与拖入文件同管线）；底部一行规划中格式
+主页：顶部品牌区（logo + 产品名 + 副标题）+ 主卡（NIR 编辑器，宽度占满，含可视化编辑 / 本页仿真 / 多后端对比三行能力、sample.nir 与 sample.onnx 示例按钮、本机服务启动命令）+ 次级区两张小卡（EEG 标注 / 单元审阅）+ 底部规划中格式一行。
 
-## 编辑器线（App.vue 内嵌树，本目录根）
+## 编辑器线（editor/ 子目录；App.vue 内嵌树，经 editor/index.js 入口装配）
 
-### NetworkCanvas.vue
+### editor/NetworkCanvas.vue
 网络画布：空白左键拖拽框选（带选框高亮）、中键/右键拖拽平移、右键单击打开应用菜单、
 双击空白就地新建节点、滚轮缩放；节点/边的编辑动作统一 emit 给 App 分派
 
-### ModelSidebar.vue
+### editor/ModelSidebar.vue
 模型侧边栏：节点详情、参数编辑与操作按钮；默认收起，点击节点后显示，取消选择后收起
 
-### SubgraphBar.vue
+### editor/SubgraphBar.vue
 子图导航条：进入子图后显示层级面包屑与返回按钮，根层不显示
 
-### NewNodeDialog.vue / PruneDialog.vue
+### editor/NewNodeDialog.vue / editor/PruneDialog.vue
 新建节点、通道剪枝两个对话框
 
-### OnnxImportDialog.vue
+### editor/OnnxImportDialog.vue
 ONNX 导入对话框：ReLU 映射选项（Threshold / LIF，LIF 参数可设）、支持与暂不支持算子的
 范围展示（读 `src/core/onnx/map.js`）、转换失败内联展示；确认后 emit 给 App 走
 `convertOnnxToNir` -> 编辑器既有装载管线
+
+### editor/NodePalette.vue
+左侧可折叠节点面板：按输入输出 / 神经元 / 突触 / 形状分组列出 18 种可新建节点，支持拖拽到画布落点新建（自定义 MIME 与外部文件拖入隔离）或点击在画布中心新建。
+
+### editor/WeightHeatmap.vue
+权重热图编辑组件（挂在 ModelSidebar 中）：对 Linear / Affine / Conv 权重用 canvas 自绘发散配色热图，点击格子可改单个权重，悬停滚轮 ±10%，大矩阵截取前 64×64 子块。
+
+### editor/CompatDialog.vue / editor/SnippetDialog.vue
+目标兼容性报告对话框（本机服务已连接且后端已安装时走 simulationService.check 实测，否则走 `checkTargetSupport` 静态表）与框架加载代码片段对话框（支持替换当前文件名与一键复制）。
+
+## 仿真面板（sim/ 子目录）
+
+### sim/SimPanel.vue / sim/ProbeView.vue / sim/BackendCompare.vue / sim/analysis.js
+编辑器右侧停靠仿真面板：连接本机服务（经 simulationService）、配置步长/步数与刺激（含 NIRData 文件导入与"来自 NWB 放电"——经 stimulusService 生成，本模块不知道 NWB 的存在）、通过 Web Worker 运行本页参考引擎（带取消与主线程回落）、下载 NIRData / TSV 记录、导出 NWB（经 simulationService）、节点探针图（脉冲光栅 + 膜电位）与多后端偏差对比表。
 
 ## NWB 数据线（nwb/ 子目录）
 

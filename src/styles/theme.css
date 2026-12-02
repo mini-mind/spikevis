@@ -93,9 +93,14 @@
   --sv-inset-highlight: inset 0 1px 0 0 rgba(255, 255, 255, 0.1);
   --sv-mask: rgba(0, 0, 0, 0.5);
 
-  /* ===== 画布细网格 ===== */
+  /* ===== 画布点阵网格与半透明浮层（ComfyUI 风格）===== */
   --sv-grid-line: rgba(255, 255, 255, 0.04);
-  --sv-grid-size: 24px;
+  --sv-grid-dot: rgba(255, 255, 255, 0.12);
+  --sv-grid-size: 22px;
+  --sv-bg-rail: rgba(24, 25, 28, 0.94);
+  --sv-bg-panel-glass: rgba(28, 29, 32, 0.90);
+  --sv-bg-card: #232428;
+  --sv-bg-card-header: #1d1e22;
 
   /* ===== 字体（ComfyUI 正文与节点都用 Inter；中文回退系统字体）===== */
   --sv-font: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Arial, sans-serif;

@@ -17,6 +17,12 @@ import { isNumericDtype, isStringDtype } from '../core/nir/value.js';
 let backendPromise = null;
 
 /** h5wasm 后端单例（异步：首次调用时加载 wasm） */
+
+/** 元数据预览用的 JSON：整数字组可能是 BigInt（i64），JSON.stringify 会抛错，这里转成字符串 */
+function safeJson(v) {
+  return JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? `${x}` : x));
+}
+
 export function getBackend() {
   if (!backendPromise) backendPromise = createH5wasmBackend();
   return backendPromise;
@@ -162,6 +168,26 @@ function paramEditInfo(key, field, v) {
     info.isLarge = count > EDITABLE_ELEMENT_LIMIT;
     info.stats = { count, min, max, mean: count > 0 ? sum / count : null };
     if (!info.isLarge) info.elements = nums;
+    // 权重热图数据：Linear/Affine [out, in] 与 Conv [C_out, C_in, ...] 按 (shape[0], 其余维乘积) 展开；
+    // 超过 4096 元素或单边超过 64 时截取前 64×64 子块并标记 truncated
+    if (key === 'weight' && v.shape.length >= 2) {
+      const totalRows = v.shape[0];
+      const totalCols = v.shape.slice(1).reduce((a, b) => a * b, 1);
+      const truncated = count > 4096 || totalRows > 64 || totalCols > 64;
+      const rows = Math.min(totalRows, 64);
+      const cols = Math.min(totalCols, 64);
+      const values = new Array(rows * cols);
+      let maxAbs = 0;
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols; c += 1) {
+          const val = nums[r * totalCols + c];
+          values[r * cols + c] = val;
+          const a = Math.abs(val);
+          if (a > maxAbs) maxAbs = a;
+        }
+      }
+      info.heatmap = { rows, cols, totalRows, totalCols, truncated, values, maxAbs };
+    }
   }
   return info;
 }
@@ -252,7 +278,7 @@ function buildGraphView(graph, path, types) {
     for (const [key, v] of Object.entries(node.metadata || {})) {
       metadataText[key] = (v && typeof v === 'object' && 'dtype' in v)
         ? valueToPreview(v, 8)
-        : JSON.stringify(v);
+        : safeJson(v);
     }
 
     nodes[id] = {
@@ -297,5 +323,54 @@ export async function openNirFile(file) {
   const { types, ok, error } = computeTypes(doc);
   const view = buildViewData(doc, types);
   return { doc, view, types, typeCheckOk: ok, typeCheckError: error, fileName };
+}
+
+// ---- 文档图查询小助手（纯函数，零依赖；原在 components/sim/analysis.js，分层轮挪到 io：
+//      io/nwbExportClient 与界面件都要用，io 层是双方都能依赖的下层）----
+
+/**
+ * 深度优先收集文档里全部节点：返回 [{ name(点号限定的全路径), type }]。
+ * 根层节点名不带前缀，子图内部节点带 "子图名.节点名" 前缀（与引擎的 records 键一致）。
+ */
+export function collectNodes(doc) {
+  const out = [];
+  const walk = (graph, prefix) => {
+    for (const [name, node] of Object.entries((graph && graph.children) || {})) {
+      const path = prefix ? `${prefix}.${name}` : name;
+      out.push({ name: path, type: node.type });
+      if (node.type === 'NIRGraph' && node.children) walk(node, path);
+    }
+  };
+  walk(doc && doc.graph, '');
+  return out;
+}
+
+/**
+ * 收集 Input 端口节点：[{ name, n }]，n = shape 各维乘积（刺激数据的通道数）。
+ * shape 缺失或非正的节点跳过（引擎也跑不了它们）。
+ */
+export function inputNodesOf(doc) {
+  const inputs = [];
+  for (const node of collectNodes(doc)) {
+    if (node.type !== 'Input') continue;
+    const graph = nodeAt(doc, node.name);
+    const shapeValue = graph && graph.fields && graph.fields.shape;
+    if (!shapeValue || !shapeValue.data) continue;
+    const dims = [...shapeValue.data].map((x) => Number(x));
+    if (dims.length === 0 || dims.some((d) => !Number.isFinite(d) || d <= 0)) continue;
+    const n = dims.reduce((a, b) => a * b, 1);
+    inputs.push({ name: node.name, n });
+  }
+  return inputs;
+}
+
+/** 按点号路径取文档节点（取不到返回 null） */
+export function nodeAt(doc, path) {
+  let cur = doc && doc.graph;
+  for (const part of String(path || '').split('.')) {
+    if (!cur || cur.type !== 'NIRGraph' || !cur.children || !(part in cur.children)) return null;
+    cur = cur.children[part];
+  }
+  return cur;
 }
 

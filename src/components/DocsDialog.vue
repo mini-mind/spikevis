@@ -10,16 +10,18 @@
     :before-close="handleClose"
   >
     <el-tabs v-model="activeTab" class="docs-tabs">
-      <!-- ① 快速上手：三种模式一句话 / 自动路由 / 隐私 + 三线快捷键总表 -->
+      <!-- ① 快速上手：三条工作流程走查（与主页三张卡同口径）/ 自动路由 / 隐私
+           + 三线快捷键总表 -->
       <el-tab-pane name="quick" :label="t('docs.tabQuick')">
-        <h4>{{ t('docs.modesTitle') }}</h4>
-        <ul>
-          <li>{{ t('docs.modeEditor') }}</li>
-          <li>{{ t('docs.modeData') }}</li>
-          <li>{{ t('docs.modeEeg') }}</li>
-          <li>{{ t('docs.autoRoute') }}</li>
-          <li class="privacy">{{ t('docs.privacy') }}</li>
-        </ul>
+        <h4>{{ t('docs.flowsTitle') }}</h4>
+        <div v-for="flow in flows" :key="flow.id" class="docs-flow">
+          <div class="docs-flow-name">{{ t(flow.titleKey) }}</div>
+          <ol>
+            <li v-for="key in flow.stepKeys" :key="key">{{ t(key) }}</li>
+          </ol>
+        </div>
+        <p class="docs-note">{{ t('docs.autoRoute') }}</p>
+        <p class="docs-note privacy">{{ t('docs.privacy') }}</p>
 
         <h4>{{ t('docs.keysTitle') }}</h4>
         <!-- 快捷键总表（按线分组的全集）：直接渲染 src/io/keymaps.js 的
@@ -44,36 +46,64 @@
         </div>
       </el-tab-pane>
 
-      <!-- ② EEG：原帮助 EEG 段七条平铺 -->
+      <!-- ② EEG：按工作流顺序的分步说明 + 尾注 -->
       <el-tab-pane name="eeg" :label="t('docs.tabEeg')">
         <h4>{{ t('docs.eegTitle') }}</h4>
-        <ul>
-          <li v-for="key in eegItems" :key="key">{{ t(key) }}</li>
-        </ul>
+        <ol>
+          <li v-for="key in eegSteps" :key="key">{{ t(key) }}</li>
+        </ol>
+        <p v-for="key in eegNotes" :key="key" class="docs-note">{{ t(key) }}</p>
       </el-tab-pane>
 
-      <!-- ③ NWB：原帮助数据打标段七条平铺 -->
+      <!-- ③ NWB：按工作流顺序的分步说明 + 尾注 -->
       <el-tab-pane name="nwb" :label="t('docs.tabNwb')">
         <h4>{{ t('docs.nwbTitle') }}</h4>
-        <ul>
-          <li v-for="key in nwbItems" :key="key">{{ t(key) }}</li>
-        </ul>
+        <ol>
+          <li v-for="key in nwbSteps" :key="key">{{ t(key) }}</li>
+        </ol>
+        <p v-for="key in nwbNotes" :key="key" class="docs-note">{{ t(key) }}</p>
       </el-tab-pane>
 
-      <!-- ④ NIR 编辑器：原帮助编辑器段三条平铺 -->
+      <!-- ④ NIR 编辑器：按工作流顺序的分步说明 + 尾注 -->
       <el-tab-pane name="nir" :label="t('docs.tabNir')">
         <h4>{{ t('docs.nirTitle') }}</h4>
-        <ul>
-          <li v-for="key in nirItems" :key="key">{{ t(key) }}</li>
-        </ul>
+        <ol>
+          <li v-for="key in nirSteps" :key="key">{{ t(key) }}</li>
+        </ol>
+        <p v-for="key in nirNotes" :key="key" class="docs-note">{{ t(key) }}</p>
       </el-tab-pane>
 
-      <!-- ⑤ ONNX 导入：新增该线帮助（打开 -> 对话框选项 -> 转换进编辑器 -> 不支持算子会列出） -->
+      <!-- ⑤ ONNX 导入：打开 -> 对话框选项 -> 核对算子范围 -> 转换进编辑器
+           + EEG 解码示例小节（桥 3：EEG 数据接脉冲网络主线的样例说明） -->
       <el-tab-pane name="onnx" :label="t('docs.tabOnnx')">
         <h4>{{ t('docs.onnxTitle') }}</h4>
-        <ul>
-          <li v-for="key in onnxItems" :key="key">{{ t(key) }}</li>
-        </ul>
+        <ol>
+          <li v-for="key in onnxSteps" :key="key">{{ t(key) }}</li>
+        </ol>
+        <h4>{{ t('docs.eegDecodeTitle') }}</h4>
+        <ol>
+          <li v-for="key in eegDecodeSteps" :key="key">{{ t(key) }}</li>
+        </ol>
+        <p class="docs-note">{{ t('docs.eegDecodeSemantics') }}</p>
+      </el-tab-pane>
+
+      <!-- ⑥ 仿真与后端：本页仿真语义约定 / 刺激与探针 / 本机服务三步 / 后端现状与跨后端对比声明 -->
+      <el-tab-pane name="sim" :label="t('docs.tabSim')">
+        <h4>{{ t('docs.simSemanticsTitle') }}</h4>
+        <ol>
+          <li v-for="key in simSemantics" :key="key">{{ t(key) }}</li>
+        </ol>
+        <h4>{{ t('docs.simUsageTitle') }}</h4>
+        <ol>
+          <li v-for="key in simUsage" :key="key">{{ t(key) }}</li>
+        </ol>
+        <h4>{{ t('docs.simServerTitle') }}</h4>
+        <ol>
+          <li v-for="key in simServerSteps" :key="key">{{ t(key) }}</li>
+        </ol>
+        <p class="docs-note">{{ t('docs.simBackendStatus') }}</p>
+        <p class="docs-note">{{ t('docs.simCompareNote') }}</p>
+        <p class="docs-note privacy">{{ t('docs.simDisclaimer') }}</p>
       </el-tab-pane>
 
       <!-- ⑥ 关于与许可：品牌 / 版本 / 外链 / 功能清单 / 许可原文 -->
@@ -139,10 +169,11 @@
 <script>
 /**
  * DocsDialog：文档弹窗（六标签）。
- *  ① 快速上手：通用段（三种模式一句话 / 自动路由 / 隐私）+ 快捷键总表（按线分组的
- *     全集：全局 / NIR 编辑器 / EEG / NWB 各一张小表，直接渲染 src/io/keymaps.js
- *     的 KEY_GROUPS——键位的单一事实源在这里展示）；
- *  ② EEG ③ NWB ④ NIR 编辑器 ⑤ ONNX 导入：各线操作说明；
+ *  ① 快速上手：三条工作流程走查（EEG 标注 / 单元审阅 / ONNX → NIR，与主页三张卡
+ *     同口径；每条是有序步骤，末步写明导出物与回流生态）+ 自动路由 + 隐私 +
+ *     快捷键总表（按线分组的全集：全局 / NIR 编辑器 / EEG / NWB 各一张小表，直接
+ *     渲染 src/io/keymaps.js 的 KEY_GROUPS——键位的单一事实源在这里展示）；
+ *  ② EEG ③ NWB ④ NIR 编辑器 ⑤ ONNX 导入：各线分步操作说明（有序步骤 + 尾注）；
  *  ⑥ 关于与许可：品牌区 / 版本 / 副标题 / tagline / NIR 外链 / 功能与节点类型清单
  *     + h5wasm NIST 与 HDF5 许可原文（义务文本一字不动，来自
  *     src/core/nwb/licenses.js，法律文本保留英文）。
@@ -167,11 +198,28 @@ const keyGroupRows = KEY_GROUPS.map((group) => ({
   })),
 }))
 
-// 各线说明条目的 i18n key 清单
-const EEG_ITEMS = ['docs.eegOpen', 'docs.eegNavigate', 'docs.eegLazy', 'docs.eegHotkeys', 'docs.eegEvents', 'docs.eegExport', 'docs.eegUndo']
-const NWB_ITEMS = ['docs.nwbOpen', 'docs.nwbSync', 'docs.nwbHotkeys', 'docs.nwbNext', 'docs.nwbTimeWindow', 'docs.nwbExport', 'docs.nwbUndo']
-const NIR_ITEMS = ['docs.nirFiles', 'docs.nirCanvas', 'docs.nirLanguage']
-const ONNX_ITEMS = ['docs.onnxOpen', 'docs.onnxDialog', 'docs.onnxConvert', 'docs.onnxUnsupported']
+// 快速上手的三条工作流程（与主页三张卡同口径）：流程名 + 有序步骤 key 清单
+const FLOWS = [
+  { id: 'eeg', titleKey: 'docs.flowEegTitle', stepKeys: ['docs.flowEegS1', 'docs.flowEegS2', 'docs.flowEegS3', 'docs.flowEegS4', 'docs.flowEegS5'] },
+  { id: 'nwb', titleKey: 'docs.flowNwbTitle', stepKeys: ['docs.flowNwbS1', 'docs.flowNwbS2', 'docs.flowNwbS3', 'docs.flowNwbS4', 'docs.flowNwbS5'] },
+  { id: 'onnx', titleKey: 'docs.flowOnnxTitle', stepKeys: ['docs.flowOnnxS1', 'docs.flowOnnxS2', 'docs.flowOnnxS3', 'docs.flowOnnxS4', 'docs.flowOnnxS5'] },
+]
+
+// 各线标签的分步说明：steps = 有序步骤 key 清单；notes = 步骤外的尾注（撤销、语言切换等）
+const EEG_STEPS = ['docs.eegOpen', 'docs.eegNavigate', 'docs.eegLazy', 'docs.eegKeysMark', 'docs.eegKeysNav', 'docs.eegEvents', 'docs.eegExport']
+const EEG_NOTES = ['docs.eegUndo']
+const NWB_STEPS = ['docs.nwbOpen', 'docs.nwbSync', 'docs.nwbKeys', 'docs.nwbTimeWindow', 'docs.nwbExport']
+const NWB_NOTES = ['docs.nwbUndo']
+const NIR_STEPS = ['docs.nirOpen', 'docs.nirPaletteCanvas', 'docs.nirParamsHeatmap', 'docs.nirPruneGroup', 'docs.nirValidateExport', 'docs.nirCompatSnippet']
+const NIR_NOTES = ['docs.nirUndo', 'docs.nirLanguage']
+const ONNX_STEPS = ['docs.onnxOpen', 'docs.onnxDialog', 'docs.onnxUnsupported', 'docs.onnxConvert']
+const EEG_DECODE_STEPS = ['docs.eegDecodeWhat', 'docs.eegDecodeOpen', 'docs.eegDecodeBoundary']
+const SIM_SEMANTICS = [
+  'docs.simSem1', 'docs.simSem1b', 'docs.simSem2', 'docs.simSem3', 'docs.simSem4',
+  'docs.simSem5', 'docs.simSem6', 'docs.simSem7', 'docs.simSem8',
+]
+const SIM_USAGE = ['docs.simStimuli', 'docs.simProbes', 'docs.simNirData', 'docs.simNwbExport']
+const SIM_SERVER_STEPS = ['docs.simServer1', 'docs.simServer2', 'docs.simServer3']
 
 export default {
   name: 'DocsDialog',
@@ -191,10 +239,18 @@ export default {
     return {
       activeTab: 'quick',
       keyGroups: keyGroupRows,
-      eegItems: EEG_ITEMS,
-      nwbItems: NWB_ITEMS,
-      nirItems: NIR_ITEMS,
-      onnxItems: ONNX_ITEMS,
+      flows: FLOWS,
+      eegSteps: EEG_STEPS,
+      eegNotes: EEG_NOTES,
+      nwbSteps: NWB_STEPS,
+      nwbNotes: NWB_NOTES,
+      nirSteps: NIR_STEPS,
+      nirNotes: NIR_NOTES,
+      onnxSteps: ONNX_STEPS,
+      eegDecodeSteps: EEG_DECODE_STEPS,
+      simSemantics: SIM_SEMANTICS,
+      simUsage: SIM_USAGE,
+      simServerSteps: SIM_SERVER_STEPS,
       // 许可声明原文（src/core/nwb/licenses.js，逐字节取自 node_modules/h5wasm/LICENSE.txt）
       nistNotice: H5WASM_NIST_NOTICE,
       hdf5Notice: HDF5_COPYRIGHT_NOTICE,
@@ -245,7 +301,7 @@ export default {
   padding: 0 4px;
 }
 
-/* 弹窗内说明条目：节标题 + 列表（沿用原帮助弹窗的排版） */
+/* 弹窗内说明条目：节标题 + 列表（快速上手的流程与各线分步说明共用排版） */
 .docs-tabs h4 {
   margin: 6px 0 8px;
   font-size: 14px;
@@ -253,7 +309,8 @@ export default {
   color: var(--sv-text-primary);
 }
 
-.docs-tabs ul {
+.docs-tabs ul,
+.docs-tabs ol {
   margin: 0;
   padding-left: 18px;
 }
@@ -265,9 +322,31 @@ export default {
   word-break: break-word;
 }
 
-/* 隐私说明是承诺句，加强调色区分于普通操作说明 */
-.docs-tabs li.privacy {
+/* 快速上手的三条工作流程：流程名小标 + 有序步骤 */
+.docs-flow {
+  margin-bottom: 12px;
+}
+
+.docs-flow-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sv-text-regular);
+  margin-bottom: 4px;
+}
+
+/* 步骤外的尾注（撤销/语言切换等）与自动路由：弱化的说明行 */
+.docs-note {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--sv-text-secondary);
+  word-break: break-word;
+}
+
+/* 隐私说明是承诺句，加强调色区分于普通说明 */
+.docs-note.privacy {
   color: var(--sv-primary-hover);
+  margin-bottom: 10px;
 }
 
 /* 快捷键总表：按线分组，组标题 + 每组一张紧凑表 */

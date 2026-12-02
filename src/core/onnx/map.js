@@ -48,9 +48,9 @@ export const ONNX_OP_MAP = [
   },
   {
     onnxOp: 'ReLU',
-    nirType: 'Threshold',
+    nirType: 'Threshold / IF / LIF',
     status: 'optional-lif',
-    weightMapping: 'threshold = zeros(输入形状)（heaviside 形式）；reluAsLif 开时改出 LIF(tau/r/v_leak/v_threshold/v_reset 全按 opts)',
+    weightMapping: '默认 reluMode=threshold 出 Threshold(threshold=0)；reluMode=if-rate 出速率形态 IF（r=1/rateDt、v_threshold=1、v_reset=0，上游线性层权重/偏置按激活尺度 λ 归一化，尺度表写入节点与图 metadata）；reluAsLif 开时改出 LIF',
     attrMapping: '无属性',
   },
   {
@@ -81,6 +81,13 @@ export const ONNX_OP_MAP = [
     weightMapping: 'bias 融合：一路输入须是前驱 MatMul/Gemm 的输出，另一路须是常量向量 [N] 或 [1,N]；融合后前驱 Gemm bias=C+b、MatMul 改出 Affine',
     attrMapping: '无属性；两路都是计算张量（残差相加等）不融合 -> 报错',
   },
+  {
+    onnxOp: 'BatchNormalization',
+    nirType: null,
+    status: 'needs-fusion',
+    weightMapping: '推理折叠进唯一前驱 Conv/Gemm/MatMul（1:1 消费）：W\'=W·γ/√(var+eps)（按输出通道），b\'=(b−mean)·γ/√(var+eps)+β，无 bias 先补零；折叠后 BN 节点删除、输出直通',
+    attrMapping: 'eps 参与折叠（缺省 1e-5）；输入须恰 5 个（training_mode 拒绝）；非 1:1 消费 / 前驱不可折叠 / 参数非常量 -> 报错码 bn-unfoldable',
+  },
 ];
 
 /** 受支持算子的 Set（collectUnsupported 与转换层共用） */
@@ -91,7 +98,7 @@ export const SUPPORTED_OPS = new Set(ONNX_OP_MAP.map((e) => e.onnxOp));
  * "不在 SUPPORTED_OPS"这一事实决定，与本清单无关）。
  */
 export const UNSUPPORTED_COMMON_OPS = [
-  { op: 'MaxPool', reason: 'NIR 1.0.8 没有最大池化原语（只有 AvgPool2d/SumPool2d，语义不同，不能假替）' },
+  { op: 'MaxPool', reason: 'NIR 1.0.8 没有最大池化原语（只有 AvgPool2d/SumPool2d）；默认拒绝；maxPoolAsAvg 选项开启时替换为 AvgPool2d（数值语义已变化，界面须明示）' },
   { op: 'Sigmoid', reason: 'NIR 1.0.8 没有可序列化的 Sigmoid 原语' },
   { op: 'Tanh', reason: 'NIR 1.0.8 没有可序列化的 Tanh 原语' },
   { op: 'Softmax', reason: 'NIR 1.0.8 没有对应原语' },
@@ -99,5 +106,4 @@ export const UNSUPPORTED_COMMON_OPS = [
   { op: 'Gather', reason: 'NIR 无对应原语' },
   { op: 'Concat', reason: 'NIR 单端口节点不支持多路拼接' },
   { op: 'Transpose', reason: 'NIR 无转置原语' },
-  { op: 'BatchNormalization', reason: '可先行离线折叠成 Gemm/Conv 缩放后再导入，转换器不做运行时折叠' },
 ];

@@ -80,6 +80,32 @@ export function tOr(key, fallback) {
   return value === undefined ? fallback : value
 }
 
+/** 取词典里的 sim.serverNote 段（对象；lookup 只认字符串叶子，不能用它取段） */
+function serverNoteSection(dictObj) {
+  let cur = dictObj
+  for (const part of 'sim.serverNote'.split('.')) {
+    if (cur === undefined || cur === null) return undefined
+    cur = cur[part]
+  }
+  return cur && typeof cur === 'object' ? cur : undefined
+}
+
+/**
+ * 服务端结构化文案：服务端给机器码（note_code / reason_code / message_code 等）
+ * + 参数，前端按当前语言渲染；code 为空或词典没配该码（旧服务 / 第三方插件）
+ * 时原样返回 fallback（服务端原文）。
+ * 落点 sim.serverNote.<code>；code 本身含点（如 backend.norse.aligned），
+ * 是该表里的平铺键，不能走按点分层的 lookup。
+ */
+export function tServer(code, params, fallback) {
+  if (code) {
+    const section = serverNoteSection(DICTS[locale.value]) ?? serverNoteSection(zhDict)
+    const tpl = section && typeof section[code] === 'string' ? section[code] : undefined
+    if (tpl !== undefined) return fmt(tpl, params)
+  }
+  return fallback ?? ''
+}
+
 /**
  * 翻译核心层结构化文案。核心对象带 { code, params, <原文> } 时按当前语言出模板，
  * 没有对应模板（或就是裸字符串）时原样返回核心层的中文/英文原文。

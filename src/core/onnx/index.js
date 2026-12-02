@@ -19,7 +19,10 @@
  *
  * 明确不支持（见 map.js 的 UNSUPPORTED_COMMON_OPS 与 proto.js 的错误码）：
  * external data、sparse_initializer、segment 分块、FLOAT16 及以下位宽、非张量类型、
- * MaxPool/Sigmoid/Tanh/Softmax/Reshape 等无 NIR 原语的算子、动态形状输入。
+ * Sigmoid/Tanh/Softmax/Reshape 等无 NIR 原语的算子（MaxPool 默认拒绝，maxPoolAsAvg
+ * 选项开启时替换为 AvgPool2d 并在文档顶层 warnings 明示）、动态形状输入。
+ * BatchNormalization 按推理模式折叠进唯一前驱 Conv/Gemm/MatMul；不满足折叠前提
+ * 报 bn-unfoldable（见 convert.js 3d 与 errors.js 码表）。
  */
 
 export { OnnxConversionError, isOnnxConversionError, conversionError } from './errors.js';
@@ -38,3 +41,4 @@ export {
 } from './graph.js';
 export { ONNX_OP_MAP, SUPPORTED_OPS, UNSUPPORTED_COMMON_OPS } from './map.js';
 export { convertOnnxToNir, DEFAULT_CONVERT_OPTS } from './convert.js';
+export { estimateActivationScales, readRateScalesFromNir } from './rateScale.js';

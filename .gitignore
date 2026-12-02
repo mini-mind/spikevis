@@ -41,3 +41,9 @@ data/
 
 # 复杂对拍模型由测试链前置生成（create_complex_nir.py，sha256 自校验），不入库
 test/complex_nir_test_model.nir
+
+# Python 字节码缓存
+__pycache__/
+
+# 开发文档（内部，不入库）
+docs/dev/

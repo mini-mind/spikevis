@@ -206,7 +206,10 @@ export function propagateShapes(graph) {
         setOut(node, [in0[0], w[0], ...calculateConvOutput(spatial, padding, dilations[0], w.slice(2), strides[0])]);
         break;
       }
-      case 'AveragePool': {
+      case 'AveragePool':
+      case 'MaxPool': {
+        // MaxPool 也传播：maxPoolAsAvg 选项开启时下游 Flatten 等需要它的输出形状
+        //（默认关闭时整个模型在拒绝清单就被拦下，传播结果不会被用到）
         if (!in0 || in0.length < 2) break;
         const ndim = in0.length - 2;
         if (ndim !== 2) break;
@@ -235,6 +238,10 @@ export function propagateShapes(graph) {
       }
       case 'ReLU':
       case 'Identity':
+        if (in0) setOut(node, [...in0]);
+        break;
+      case 'BatchNormalization':
+        // 推理 BN 保形；折叠流程（convert 3d）要求下游形状可推
         if (in0) setOut(node, [...in0]);
         break;
       case 'Add': {

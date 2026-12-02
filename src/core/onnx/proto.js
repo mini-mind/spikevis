@@ -589,6 +589,13 @@ function parseAttributeProto(bytes) {
   return { name, kind, value };
 }
 
+/**
+ * op_type 的规范拼写别名：ONNX 算子名大小写敏感，但不同导出器写法不一
+ * （PyTorch 的 torch.onnx.export 写 'Relu'，ONNX 规范与本仓库映射表写 'ReLU'）。
+ * 读入时归一到规范拼写，后面所有查表只认规范拼写。
+ */
+const OP_TYPE_ALIASES = Object.freeze({ Relu: 'ReLU' });
+
 /** NodeProto 字段号：input=1(repeated string), output=2, name=3, op_type=4, attribute=5, domain=7 */
 function parseNodeProto(bytes) {
   const node = { name: '', opType: '', domain: '', inputs: [], outputs: [], attrs: {} };
@@ -624,6 +631,8 @@ function parseNodeProto(bytes) {
         r.skipField(wt);
     }
   });
+  const canonical = OP_TYPE_ALIASES[node.opType];
+  if (canonical && node.domain === '') node.opType = canonical;  // 只归一标准域（domain 为空）的算子
   return node;
 }
 

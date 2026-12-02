@@ -1,11 +1,9 @@
 <template>
   <!-- 顶栏：fixed 48px，z-index 1500（高于编辑器浮层 1400、低于弹窗）。
-       左区 = 品牌按钮（动作电位 logo + Spike Vis，点击回主页）；
-       右区 = route 工具区（ROUTE_TOOLBARS 按当前 route 查表生成，home 无条目）
-       + 齿轮配置菜单（打开文件 / 语言切换 / 文档——页面无关的通用动作收束于此）。
-       有键位的按钮 title 标注快捷键（键位单一事实源在 keymaps.js，
-       这里的标注是展示面，测试锁定与键位表一致）。 -->
-  <div class="app-topbar">
+       editor 线按 ComfyUI 风格精简：左区 = 品牌按钮 + 当前文件名（未保存带标记），
+       中区留空，右区只有「本页运行」「在所选后端运行」两个主按钮（其余入口收进左侧工具栏）；
+       NWB / EEG / 主页保持既有工具区 + 配置菜单不变。 -->
+  <div class="app-topbar" :class="{ 'is-editor': route === ROUTE_EDITOR }">
     <div class="tb-left">
       <button class="tb-brand" :title="t('menu.home')" @click="$emit('switch-route', ROUTE_HOME)">
         <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" class="tb-brand-logo">
@@ -14,51 +12,135 @@
         </svg>
         <span class="tb-brand-text">Spike Vis</span>
       </button>
+
+      <!-- 编辑器工作流文件名 + 未保存标记 + ONNX 来源徽标 -->
+      <template v-if="route === ROUTE_EDITOR">
+        <span class="tb-slash">/</span>
+        <span class="tb-file" :class="{ 'is-empty': !fileName }" :title="fileName || t('shell.untitled')">
+          <span class="tb-file-name">{{ fileName || t('shell.untitled') }}</span>
+          <span v-if="isDirty" class="tb-dirty" :title="t('shell.unsaved')">*</span>
+        </span>
+        <span v-if="onnxSource" class="tb-badge">{{ t('status.onnxSource') }}</span>
+      </template>
     </div>
 
     <div class="tb-right">
-      <!-- route 工具区：条目按 ROUTE_TOOLBARS 查表生成（home 线无条目，整段隐藏）；
-           ONNX 来源徽标固定在编辑器工具区开头 -->
-      <template v-if="toolbarItems.length > 0">
-        <span v-if="onnxSource && route === ROUTE_EDITOR" class="tb-badge">{{ t('status.onnxSource') }}</span>
-        <button
-          v-for="item in toolbarItems"
-          :key="item.key"
-          class="tb-tool"
-          :class="{ 'tb-tool-active': item.active }"
-          :disabled="item.disabled"
-          :title="item.title"
-          @click="onToolClick(item)"
+      <!-- 编辑器线：右侧只有两个主运行按钮（运行中进 loading 并可取消） -->
+      <template v-if="route === ROUTE_EDITOR">
+        <div class="tb-run-group">
+          <button
+            class="tb-run-btn tb-run-local"
+            :class="{ 'is-loading': simRunningLocal }"
+            :disabled="!hasDoc || simRunningLocal"
+            :title="!hasDoc ? t('msg.loadFirst') : t('shell.runLocalBtn')"
+            data-top-action="run-local"
+            @click="$emit('run-local')"
+          >
+            <Loader2 v-if="simRunningLocal" :size="15" :stroke-width="2.2" class="tb-spin" />
+            <Play v-else :size="15" :stroke-width="2.2" />
+            <span>{{ t('shell.runLocalBtn') }}</span>
+          </button>
+          <button
+            v-if="simRunningLocal"
+            class="tb-cancel-btn"
+            :title="t('common.cancel')"
+            data-top-action="cancel-local"
+            @click="$emit('cancel-local')"
+          >
+            <Square :size="13" :stroke-width="2.2" />
+            <span>{{ t('common.cancel') }}</span>
+          </button>
+        </div>
+
+        <div
+          class="tb-run-group"
+          @click="onBackendGroupClick"
         >
-          <component :is="item.icon" :size="18" :stroke-width="2" class="tb-icon" />
-          <span>{{ item.text }}</span>
-        </button>
-        <div class="tb-divider" />
+          <button
+            class="tb-run-btn tb-run-backend"
+            :class="{ 'is-loading': simRunningBackend }"
+            :disabled="!hasDoc || !simOnline || simSelectedBackends === 0 || simRunningBackend"
+            :title="backendRunTooltip"
+            data-top-action="run-backends"
+            @click.stop="$emit('run-backends')"
+          >
+            <Loader2 v-if="simRunningBackend" :size="15" :stroke-width="2.2" class="tb-spin" />
+            <Cpu v-else :size="15" :stroke-width="2.1" />
+            <span>{{ backendRunLabel }}</span>
+          </button>
+          <button
+            v-if="simRunningBackend"
+            class="tb-cancel-btn"
+            :title="t('common.cancel')"
+            data-top-action="cancel-backends"
+            @click.stop="$emit('cancel-backends')"
+          >
+            <Square :size="13" :stroke-width="2.2" />
+            <span>{{ t('common.cancel') }}</span>
+          </button>
+        </div>
       </template>
 
-      <!-- 配置菜单（齿轮）：页面无关的通用动作收束于此（打开文件/语言切换/文档），
-           顶栏右区只留页面相关按钮 + 这一个常驻入口 -->
-      <el-dropdown trigger="click" popper-class="tb-config-popper" @command="onConfigCommand">
-        <button class="tb-tool" :title="t('menu.config')">
-          <Settings :size="18" :stroke-width="2" class="tb-icon" />
-          <span>{{ t('menu.config') }}</span>
-        </button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item command="open-file">
-              <span class="tb-dd-label">{{ t('menu.openFile') }}</span>
-              <span class="tb-dd-keys">Ctrl+O</span>
-            </el-dropdown-item>
-            <el-dropdown-item command="toggle-language">
-              <span class="tb-dd-label">{{ t('menu.language') }}</span>
-            </el-dropdown-item>
-            <el-dropdown-item command="docs" divided>
-              <span class="tb-dd-label">{{ t('menu.docs') }}</span>
-              <span class="tb-dd-keys">?</span>
-            </el-dropdown-item>
-          </el-dropdown-menu>
+      <!-- 非编辑器线（NWB / EEG / 主页）：保持既有工具区 + 齿轮配置菜单 -->
+      <template v-else>
+        <template v-if="toolbarItems.length > 0">
+          <button
+            v-for="item in toolbarItems"
+            :key="item.key"
+            class="tb-tool"
+            :class="{ 'tb-tool-active': item.active }"
+            :disabled="item.disabled"
+            :title="item.title"
+            @click="onToolClick(item)"
+          >
+            <component :is="item.icon" :size="18" :stroke-width="2" class="tb-icon" />
+            <span>{{ item.text }}</span>
+          </button>
+          <div class="tb-divider" />
         </template>
-      </el-dropdown>
+
+        <el-dropdown trigger="click" popper-class="tb-config-popper" @command="onConfigCommand">
+          <button class="tb-tool" :title="t('menu.config')">
+            <Settings :size="18" :stroke-width="2" class="tb-icon" />
+            <span>{{ t('menu.config') }}</span>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="open-file">
+                <span class="tb-dd-label">{{ t('menu.openFile') }}</span>
+                <span class="tb-dd-keys">Ctrl+O</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="toggle-language">
+                <span class="tb-dd-label">{{ t('menu.language') }}</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="docs" divided>
+                <span class="tb-dd-label">{{ t('menu.docs') }}</span>
+                <span class="tb-dd-keys">?</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </template>
+    </div>
+
+    <!-- 服务未连接时的内联提示条（非弹窗）：在编辑器线、未连本机服务且有文档或用户点了禁用态按钮时展示 -->
+    <div
+      v-if="showOfflineBar"
+      class="tb-offline-strip"
+      data-offline-hint="true"
+    >
+      <span class="tb-offline-dot" />
+      <span class="tb-offline-text">{{ t('shell.offlineInlineHint') }}</span>
+      <code class="tb-offline-cmd">{{ t('shell.offlineInlineCmd') }}</code>
+      <button type="button" class="tb-offline-action" @click="copyOfflineCmd">
+        {{ cmdCopied ? t('shell.cmdCopied') : t('shell.copyCmd') }}
+      </button>
+      <button type="button" class="tb-offline-action is-link" @click="$emit('open-sim-conn')">
+        {{ t('shell.openSimConn') }}
+      </button>
+      <button type="button" class="tb-offline-close" :title="t('common.close')" @click="offlineDismissed = true">
+        <X :size="13" :stroke-width="2" />
+      </button>
     </div>
 
     <!-- 隐藏的统一文件输入：选中原始 File 交 App 的 openFileAuto 按类型路由（与拖入同一管线） -->
@@ -74,44 +156,23 @@
 
 <script>
 /**
- * AppTopBar：全局顶栏。职责：
- *  - 左区品牌按钮（动作电位 logo + "Spike Vis"，点击回主页）；
- *  - 右区 route 工具区：ROUTE_TOOLBARS 映射表按当前 route 查表生成条目，条目事件
- *    原样上报 App（编辑器：新建节点 / 连线模式 / 导出 .nir，工具区开头挂"由 ONNX
- *    转换"来源徽标；NWB：导出打标结果；EDF：导出标注 TSV；home 无条目）。可用/
- *    高亮谓词走 hasDoc / hasDataFile / connectMode props；有键位的条目 title 追加
- *    快捷键标注（keys 字段，与 keymaps.js 键位表一致）；
- *  - 右区齿轮配置菜单：页面无关的通用动作（打开文件 / 语言切换 / 文档）。打开文件
- *    走本组件内的隐藏 input，选中后交 App 统一路由（Ctrl+O 经 App 转发回本组件的
- *    openFileBrowser）；语言切换直调 i18n setLocale；文档 emit show-docs -> App
- *    打开 DocsDialog（? 键直达快捷键总表）。
- * undo/redo/视图互切不在顶栏：undo/redo 走快捷键（App 按 keymaps.js 分派），
- * 视图互切由主页卡片与文件自动路由承担。
+ * AppTopBar：全局顶栏。
+ *  - editor 线：左侧产品名 + 当前文件名（未保存带 * 标记），中间留空，右侧仅保留
+ *    「本页运行」「在所选后端运行」两个主按钮；运行中进入 loading 并可取消；
+ *    服务未连接时在顶栏右下方给一条内联提示（含一行启动命令，非弹窗）。
+ *  - NWB / EEG / 主页：保持既有 ROUTE_TOOLBARS 工具区 + 齿轮配置菜单。
  */
 import { t, locale, setLocale } from '../i18n/index.js'
 import { ROUTE_EDITOR, ROUTE_NWB, ROUTE_EDF, ROUTE_HOME } from '../io/fileRouter.js'
-import { Plus, Cable, Download, Settings } from 'lucide-vue-next'
+import { Download, Settings, Play, Cpu, Loader2, Square, X } from 'lucide-vue-next'
 
-// 条目/齿轮图标（lucide 组件引用，tree-shaking 按需导入；stroke-width 2、颜色
-// currentColor 走主题变量）
 const ICONS = {
-  newNode: Plus,
-  connect: Cable,
   download: Download,
   config: Settings,
 }
 
-// route -> 顶栏工具条目配置表：
-// 字段 emit=点击后上报的事件名；text(vm)=现算文案（t 读响应式 locale，切语言即时刷新）；
-// disabled/active(vm)=可用/高亮谓词；keys=该条目的快捷键标注（无键位的条目不写）；
-// home 线无条目（空数组 -> 工具区整段隐藏）。
-// undo/redo 不进工具区：三线撤销重做走全局快捷键（App 按 keymaps.js 分派）。
 const ROUTE_TOOLBARS = {
-  [ROUTE_EDITOR]: [
-    { emit: 'new-node', icon: ICONS.newNode, text: (vm) => vm.t('menu.newNode'), keys: 'N', disabled: (vm) => !vm.hasDoc },
-    { emit: 'toggle-connect', icon: ICONS.connect, text: (vm) => (vm.connectMode ? vm.t('menu.connectModeOff') : vm.t('menu.connectMode')), active: (vm) => vm.connectMode },
-    { emit: 'export-nir', icon: ICONS.download, text: (vm) => vm.t('menu.exportNir'), keys: 'Ctrl+S', disabled: (vm) => !vm.hasDoc },
-  ],
+  [ROUTE_EDITOR]: [],
   [ROUTE_NWB]: [
     { emit: 'export-data', icon: ICONS.download, text: (vm) => vm.t('menu.exportLabels'), keys: 'Ctrl+S', disabled: (vm) => !vm.hasDataFile },
   ],
@@ -123,44 +184,60 @@ const ROUTE_TOOLBARS = {
 
 export default {
   name: 'AppTopBar',
+  components: {
+    Settings,
+    Play,
+    Cpu,
+    Loader2,
+    Square,
+    X,
+  },
   props: {
-    // 顶层 route：决定工具区条目（ROUTE_TOOLBARS 查表）
-    route: {
-      type: String,
-      default: ROUTE_HOME
-    },
-    // 编辑器线是否已载入模型（管"新建节点/导出 .nir"可用态）
-    hasDoc: {
-      type: Boolean,
-      default: false
-    },
-    // 数据线是否已打开文件（管"导出打标结果/导出标注"可用态；页壳 label-state 上报）
-    hasDataFile: {
-      type: Boolean,
-      default: false
-    },
-    // 编辑器连线模式（管"连线模式"条目文案与高亮态）
-    connectMode: {
-      type: Boolean,
-      default: false
-    },
-    // 编辑器文档是否由 ONNX 转换而来（管"由 ONNX 转换"来源徽标）
-    onnxSource: {
-      type: Boolean,
-      default: false
+    route: { type: String, default: ROUTE_HOME },
+    hasDoc: { type: Boolean, default: false },
+    fileName: { type: String, default: '' },
+    isDirty: { type: Boolean, default: false },
+    hasDataFile: { type: Boolean, default: false },
+    onnxSource: { type: Boolean, default: false },
+    simStatus: { type: String, default: 'off' },
+    simOnline: { type: Boolean, default: false },
+    simSelectedBackends: { type: Number, default: 0 },
+    simRunningLocal: { type: Boolean, default: false },
+    simRunningBackend: { type: Boolean, default: false },
+  },
+  emits: [
+    'switch-route',
+    'open-file',
+    'show-docs',
+    'export-data',
+    'run-local',
+    'cancel-local',
+    'run-backends',
+    'cancel-backends',
+    'open-sim-conn',
+  ],
+  data() {
+    return {
+      offlineDismissed: false,
+      offlineForced: false,
+      cmdCopied: false,
     }
   },
-  emits: ['switch-route', 'open-file', 'show-docs', 'new-node', 'toggle-connect', 'export-nir', 'export-data'],
+  watch: {
+    simOnline(online) {
+      if (online) {
+        this.offlineForced = false
+        this.offlineDismissed = false
+      }
+    },
+  },
   computed: {
     ROUTE_HOME() {
       return ROUTE_HOME
     },
-    // 徽标 v-if 用：route 常量必须挂到实例上，模板里才能引用（否则解析成 undefined）
     ROUTE_EDITOR() {
       return ROUTE_EDITOR
     },
-    // 当前 route 的工具条目（查表现算文案/谓词；locale 与 props 变化即时刷新；
-    // title = 文案 + 快捷键标注（有键位的才标，如"导出 .nir（Ctrl+S）"））
     toolbarItems() {
       const entries = ROUTE_TOOLBARS[this.route] || []
       return entries.map((entry, i) => {
@@ -176,37 +253,70 @@ export default {
         }
       })
     },
+    backendRunLabel() {
+      if (this.simOnline && this.simSelectedBackends > 0) {
+        return t('shell.runBackendsCount', { n: this.simSelectedBackends })
+      }
+      return t('shell.runBackendsBtn')
+    },
+    backendRunTooltip() {
+      if (!this.hasDoc) return t('msg.loadFirst')
+      if (!this.simOnline) return `${t('shell.offlineInlineTitle')} — ${t('shell.offlineInlineCmd')}`
+      if (this.simSelectedBackends === 0) return t('sim.pickBackend')
+      return t('shell.runBackendsBtn')
+    },
+    showOfflineBar() {
+      if (this.route !== ROUTE_EDITOR) return false
+      if (this.simOnline || this.simStatus === 'online' || this.simStatus === 'connecting') return false
+      if (this.offlineForced) return true
+      return this.hasDoc && !this.offlineDismissed
+    },
   },
   methods: {
     t,
-    // 模板里可直接调 t()
     onToolClick(item) {
       if (item.disabled) return
       this.$emit(item.entry.emit)
     },
+    onBackendGroupClick() {
+      if (!this.simOnline && this.simStatus !== 'online' && this.simStatus !== 'connecting') {
+        this.offlineDismissed = false
+        this.offlineForced = true
+      }
+    },
+    async copyOfflineCmd() {
+      const cmd = t('shell.offlineInlineCmd')
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(cmd)
+        }
+        this.cmdCopied = true
+        setTimeout(() => {
+          this.cmdCopied = false
+        }, 1800)
+      } catch (e) {
+        // 忽略剪贴板权限拒绝
+      }
+    },
     openFileBrowser() {
       this.$refs.fileInput.click()
     },
-    // 选中文件只上报原始 File，不在这里解析——类型识别/路由/加载统一在 App 层
     handleFileSelect(event) {
       const file = event.target.files[0]
       if (file) {
         this.$emit('open-file', file)
       }
-      // 清空 input 值，允许重复选择同一文件
       event.target.value = ''
     },
-    // 语言切换（中/En toggle）：直调 i18n setLocale，全界面即时刷新
     toggleLocale() {
       setLocale(locale.value === 'zh' ? 'en' : 'zh')
     },
-    // 齿轮配置菜单分派（页面无关的通用动作：打开文件 / 语言切换 / 文档）
     onConfigCommand(command) {
       if (command === 'open-file') this.openFileBrowser()
       else if (command === 'toggle-language') this.toggleLocale()
       else if (command === 'docs') this.$emit('show-docs')
     },
-  }
+  },
 }
 </script>
 
@@ -222,10 +332,10 @@ export default {
   justify-content: space-between;
   gap: 12px;
   padding: 0 12px;
-  background: var(--sv-bg-panel);
-  border-bottom: 1px solid var(--sv-border-strong);
+  background: var(--sv-bg-rail);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--sv-border);
   box-shadow: var(--sv-inset-highlight);
-  /* 高于编辑器浮层 1400、低于 Element Plus 弹窗（2000+） */
   z-index: 1500;
 }
 
@@ -239,32 +349,33 @@ export default {
 .tb-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
+  flex: none;
 }
 
-/* 品牌按钮：logo + 产品名合为一个按钮，点击回主页 */
 .tb-brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 10px;
+  height: 34px;
+  padding: 0 8px;
   background: transparent;
   border: none;
   border-radius: var(--sv-radius);
   cursor: pointer;
   color: var(--sv-text-primary);
   transition: background-color 0.15s ease;
+  flex: none;
 }
 
 .tb-brand:hover {
-  background: var(--sv-bg-node-hover);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .tb-brand-logo {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   color: var(--sv-primary-hover);
   flex: none;
 }
@@ -275,23 +386,228 @@ export default {
   white-space: nowrap;
 }
 
-/* 来源徽标：文档由 ONNX 转换而来时，editor 工具区开头的小徽标（只标来源不做通知） */
+.tb-slash {
+  color: var(--sv-border-strong);
+  font-size: 15px;
+  user-select: none;
+}
+
+.tb-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--sv-border-weak);
+  color: var(--sv-text-primary);
+  font-family: var(--sv-font-mono);
+  font-size: 13px;
+  max-width: 320px;
+  min-width: 0;
+}
+
+.tb-file.is-empty {
+  color: var(--sv-text-muted);
+  font-family: var(--sv-font);
+}
+
+.tb-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-dirty {
+  color: var(--sv-warning-bright);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1;
+  flex: none;
+}
+
 .tb-badge {
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 10px;
-  border: 1px solid var(--sv-primary);
+  padding: 0 9px;
+  border: 1px solid rgba(49, 185, 244, 0.55);
   border-radius: 999px;
+  background: rgba(11, 140, 233, 0.12);
   color: var(--sv-primary-hover);
   font-family: var(--sv-font);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   flex: none;
 }
 
-/* 工具/通用按钮：图标 + 文字的紧凑条目 */
+/* 编辑器线主运行按钮（ComfyUI 扁平圆角） */
+.tb-run-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tb-run-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font-family: var(--sv-font);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.tb-run-local {
+  background: rgba(11, 140, 233, 0.16);
+  border: 1px solid rgba(49, 185, 244, 0.5);
+  color: var(--sv-primary-hover);
+}
+
+.tb-run-local:hover:not(:disabled) {
+  background: rgba(11, 140, 233, 0.28);
+  border-color: var(--sv-primary-hover);
+  color: var(--sv-text-primary);
+}
+
+.tb-run-backend {
+  background: var(--sv-primary);
+  border: 1px solid var(--sv-primary);
+  color: #071928;
+}
+
+.tb-run-backend:hover:not(:disabled) {
+  background: var(--sv-primary-hover);
+  border-color: var(--sv-primary-hover);
+  color: #071928;
+}
+
+.tb-run-btn:disabled {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--sv-border);
+  color: var(--sv-text-muted);
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.tb-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(247, 89, 81, 0.55);
+  background: rgba(247, 89, 81, 0.15);
+  color: var(--sv-danger);
+  font-family: var(--sv-font);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tb-cancel-btn:hover {
+  background: rgba(247, 89, 81, 0.25);
+  color: var(--sv-text-primary);
+}
+
+.tb-spin {
+  animation: sv-spin 1s linear infinite;
+}
+
+@keyframes sv-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* 服务未连接内联提示条（顶栏右下方，非弹窗） */
+.tb-offline-strip {
+  position: fixed;
+  top: 54px;
+  right: 12px;
+  z-index: 1450;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  max-width: calc(100vw - 80px);
+  flex-wrap: wrap;
+  background: var(--sv-bg-panel-glass);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--sv-border-strong);
+  border-radius: 8px;
+  box-shadow: var(--sv-shadow-pop);
+  font-size: 12px;
+  color: var(--sv-text-regular);
+}
+
+.tb-offline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sv-warning-bright);
+  flex: none;
+}
+
+.tb-offline-text {
+  color: var(--sv-text-secondary);
+}
+
+.tb-offline-cmd {
+  font-family: var(--sv-font-mono);
+  font-size: 12px;
+  color: var(--sv-primary-hover);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--sv-border);
+  border-radius: 5px;
+  padding: 2px 7px;
+  user-select: all;
+}
+
+.tb-offline-action {
+  border: 1px solid var(--sv-border-strong);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--sv-text-regular);
+  font-family: var(--sv-font);
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.tb-offline-action:hover {
+  border-color: var(--sv-primary);
+  color: var(--sv-primary-hover);
+}
+
+.tb-offline-action.is-link {
+  border-color: rgba(49, 185, 244, 0.4);
+  color: var(--sv-primary-hover);
+}
+
+.tb-offline-close {
+  border: none;
+  background: transparent;
+  color: var(--sv-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 4px;
+}
+
+.tb-offline-close:hover {
+  color: var(--sv-text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* 非编辑器线工具按钮 */
 .tb-tool {
   display: flex;
   align-items: center;
@@ -314,14 +630,12 @@ export default {
   color: var(--sv-text-primary);
 }
 
-/* 连线模式等激活态：强调色描边 + 高亮文字 */
 .tb-tool-active {
   background: var(--sv-bg-node-hover);
   border-color: var(--sv-primary);
   color: var(--sv-primary-hover);
 }
 
-/* 禁用态：弱化且不可点（title 仍给文案说明） */
 .tb-tool:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -330,7 +644,6 @@ export default {
 }
 
 .tb-icon {
-  /* lucide 组件经 :size="18" 定尺寸，这里约束盒宽高与颜色（currentColor 走主题变量） */
   width: 18px;
   height: 18px;
   flex: none;
@@ -342,7 +655,6 @@ export default {
   color: var(--sv-primary-hover);
 }
 
-/* 工具区与通用区之间的分隔线 */
 .tb-divider {
   width: 1px;
   height: 20px;
@@ -351,8 +663,6 @@ export default {
   flex: none;
 }
 
-/* 窄屏：只留图标不折行（文字藏进 title 提示）；来源徽标一并收起（信息在 title 语义内，
- * 且窄屏下徽标+图标条目单行放不下） */
 @media (max-width: 900px) {
   .tb-tool span {
     display: none;
@@ -366,8 +676,6 @@ export default {
 }
 </style>
 
-<!-- 齿轮配置菜单的弹层样式：el-dropdown 的 popper teleport 到 body，
-     scoped 样式覆盖不到，用非 scoped 块 + popper-class 限定 -->
 <style>
 .tb-config-popper.el-dropdown__popper {
   background: var(--sv-bg-overlay);

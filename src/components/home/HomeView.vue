@@ -1,10 +1,9 @@
 <template>
-  <!-- 主页：上部极简品牌区 + 中央四张格式卡片（试试示例）+ 底部规划中格式一行。
-       卡片"试试示例" fetch public/samples/ 的样例文件，构造 File 后走统一 openFileAuto
-       （与用户拖文件完全同一管线；ONNX 会自然弹导入对话框）。 -->
+  <!-- 主页：顶部品牌区 + 主卡（NIR 编辑器，宽度占满）+ 次级区两张小卡（EEG 标注 / 单元审阅）
+       + 底部规划中格式一行。点击示例按钮 fetch public/samples/ 构造 File 后走统一 openFileAuto。 -->
   <div class="home-view">
     <div class="home-inner">
-      <!-- 品牌区：克制、居中、留白充分 -->
+      <!-- 品牌区 -->
       <div class="home-hero">
         <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" class="home-logo">
           <path d="M 2 14 H 8 L 11.5 4 L 14 17 L 16.5 14 H 22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -13,76 +12,130 @@
         <p class="home-subtitle">{{ t('home.subtitle') }}</p>
       </div>
 
-      <!-- 四张格式卡片：顶部背景图带（真实视图截图，cover 裁剪）+ 格式名 + 能力一句话 + 试试示例 -->
-      <div class="home-cards">
-        <div v-for="card in cards" :key="card.ext" class="home-card">
-          <div class="home-card-cover" :style="{ backgroundImage: 'url(' + card.img + ')' }" />
-          <div class="home-card-body">
-            <div class="home-card-name">{{ t(card.nameKey) }}</div>
-            <div class="home-card-desc">{{ t(card.descKey) }}</div>
+      <!-- 主卡：NIR 编辑器（宽度占满） -->
+      <div class="home-primary-card">
+        <div class="home-primary-cover" :style="{ backgroundImage: 'url(' + nirImg + ')' }" />
+        <div class="home-primary-body">
+          <div class="home-primary-head">
+            <h2 class="home-primary-title">{{ t('home.nirTitle') }}</h2>
+          </div>
+          <ul class="home-primary-list">
+            <li>{{ t('home.nirCap1') }}</li>
+            <li>{{ t('home.nirCap2') }}</li>
+            <li>{{ t('home.nirCap3') }}</li>
+          </ul>
+          <div class="home-primary-actions">
             <el-button
               type="primary"
-              size="small"
-              class="home-card-btn"
-              :loading="loadingExt === card.ext"
-              @click="trySample(card.ext)"
+              size="default"
+              :loading="loadingExt === 'nir'"
+              @click="trySample('nir')"
             >
               {{ t('home.trySample') }}
             </el-button>
+            <el-button
+              size="default"
+              :loading="loadingExt === 'onnx'"
+              @click="trySample('onnx')"
+            >
+              {{ t('home.tryOnnxSample') }}
+            </el-button>
+          </div>
+          <div class="home-primary-server">
+            <span class="home-server-label">{{ t('home.localServerLabel') }}</span>
+            <code class="home-server-cmd">uv run spikevis-server</code>
+            <span class="home-server-desc">{{ t('home.localServerDesc') }}</span>
           </div>
         </div>
       </div>
 
-      <!-- 底部：规划中格式（低调样式） -->
+      <!-- 次级区：两张小卡（EEG 标注 / 单元审阅） -->
+      <div class="home-secondary-section">
+        <div class="home-cards">
+          <div v-for="wf in secondaryWorkflows" :key="wf.id" class="home-card">
+            <div class="home-card-cover" :style="{ backgroundImage: 'url(' + wf.img + ')', backgroundPosition: wf.pos || 'center top' }" />
+            <div class="home-card-body">
+              <div class="home-card-name">{{ t(wf.nameKey) }}</div>
+              <div class="home-card-scene">{{ t(wf.sceneKey) }}</div>
+              <div class="home-card-steps">
+                <template v-for="(stepKey, i) in wf.stepKeys" :key="stepKey">
+                  <span class="home-step">
+                    <i class="home-step-num">{{ i + 1 }}</i>
+                    <span>{{ t(stepKey) }}</span>
+                  </span>
+                  <span v-if="i < wf.stepKeys.length - 1" class="home-step-arrow">→</span>
+                </template>
+              </div>
+              <div class="home-card-out">{{ t(wf.outKey) }}</div>
+              <div v-if="wf.bridgeKey" class="home-card-bridge">{{ t(wf.bridgeKey) }}</div>
+              <div class="home-card-actions">
+                <el-button
+                  type="primary"
+                  size="small"
+                  class="home-card-btn"
+                  :loading="loadingExt === wf.sample"
+                  @click="trySample(wf.sample)"
+                >
+                  {{ t('home.trySample') }}
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部：规划中格式 -->
       <div class="home-planned">{{ t('home.planned') }}</div>
     </div>
   </div>
 </template>
 
 <script>
-/**
- * HomeView：主页页壳（挂进 App.vue 的 ROUTE_CONFIGS[home]，KeepAlive 体系内）。
- * 冷启动即落本页（App 顶层 route 初始值 = ROUTE_HOME）。
- *
- * 四张卡片（EEG / NWB / NIR 编辑器 / ONNX 导入）各带一张真实视图截图作背景带
- * （docs/ 下的 screenshot-*.png，经 Vite 资源引入）；"试试示例"按卡片 fetch
- * public/samples/sample.<ext>，构造原始 File 后 emit request-open 交 App 的
- * openFileAuto 按类型路由——与拖入/顶栏打开完全同一管线。
- */
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { t } from '../../i18n/index.js'
-import eegImg from '../../../docs/screenshot-eeg.png'
-import nwbImg from '../../../docs/screenshot-nwb.png'
-import nirImg from '../../../docs/screenshot-nir.png'
-import onnxImg from '../../../docs/screenshot-onnx.png'
+import eegImg from '../../../docs/screenshot-eeg.jpg'
+import nwbImg from '../../../docs/screenshot-nwb.jpg'
+import nirImg from '../../../docs/screenshot-hero.jpg'
 
-// 卡片配置表：ext = 样例扩展名（同时是 fetch 目标与类型路由依据），
-// img = 卡片顶部背景带（真实数据视图截图）
-const CARDS = [
-  { ext: 'edf', img: eegImg, nameKey: 'home.cardEeg', descKey: 'home.cardEegDesc' },
-  { ext: 'nwb', img: nwbImg, nameKey: 'home.cardNwb', descKey: 'home.cardNwbDesc' },
-  { ext: 'nir', img: nirImg, nameKey: 'home.cardNir', descKey: 'home.cardNirDesc' },
-  { ext: 'onnx', img: onnxImg, nameKey: 'home.cardOnnx', descKey: 'home.cardOnnxDesc' },
+// 次级工具卡（EEG 标注 / 单元审阅）；EEG 卡多一句"桥 3"指引（脉冲网络输入样例，
+// 详见文档弹窗 ONNX 导入标签的 EEG 解码示例小节）
+const SECONDARY_WORKFLOWS = [
+  {
+    id: 'eeg',
+    img: eegImg,
+    nameKey: 'home.wfEeg',
+    sceneKey: 'home.wfEegScene',
+    stepKeys: ['home.wfEegS1', 'home.wfEegS2', 'home.wfEegS3', 'home.wfEegS4'],
+    outKey: 'home.wfEegOut',
+    bridgeKey: 'home.wfEegBridge',
+    sample: 'edf',
+  },
+  {
+    id: 'nwb',
+    img: nwbImg,
+    nameKey: 'home.wfNwb',
+    sceneKey: 'home.wfNwbScene',
+    stepKeys: ['home.wfNwbS1', 'home.wfNwbS2', 'home.wfNwbS3', 'home.wfNwbS4'],
+    outKey: 'home.wfNwbOut',
+    sample: 'nwb',
+  },
 ]
 
 export default {
   name: 'HomeView',
   emits: ['request-open'],
   setup() {
-    // 正在载入的样例扩展名（按钮 loading 态；null = 无进行中的载入）
     const loadingExt = ref(null)
-    return { loadingExt }
+    return { loadingExt, nirImg }
   },
   data() {
     return {
-      cards: CARDS,
+      secondaryWorkflows: SECONDARY_WORKFLOWS,
     }
   },
   methods: {
     t,
-    // 试试示例：fetch 样例 -> 原始 File 交 App 统一路由（失败 toast，成功后
-    // 的解析/装载/报错都走 App 既有路径，这里不再管）
     async trySample(ext) {
       if (this.loadingExt) return
       this.loadingExt = ext
@@ -98,7 +151,7 @@ export default {
         this.loadingExt = null
       }
     },
-  }
+  },
 }
 </script>
 
@@ -113,7 +166,7 @@ export default {
 .home-inner {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 64px 24px 40px;
+  padding: 48px 24px 40px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -125,66 +178,139 @@ export default {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  padding: 40px 0 56px;
+  text-align: center;
+  margin-bottom: 32px;
 }
 
 .home-logo {
-  width: 88px;
-  height: 88px;
-  color: var(--sv-primary-hover);
+  width: 44px;
+  height: 44px;
+  color: var(--sv-accent);
+  margin-bottom: 10px;
 }
 
 .home-title {
   margin: 0;
-  font-size: 40px;
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--sv-text-primary);
+  letter-spacing: -0.02em;
+}
+
+.home-subtitle {
+  margin: 8px 0 0;
+  font-size: 15px;
+  color: var(--sv-text-secondary);
+}
+
+/* 主卡：NIR 编辑器（宽度占满） */
+.home-primary-card {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(280px, 44%) 1fr;
+  background: var(--sv-bg-panel);
+  border: 1px solid var(--sv-border-strong);
+  border-radius: var(--sv-radius-lg, 10px);
+  overflow: hidden;
+  box-shadow: var(--sv-shadow-panel);
+  margin-bottom: 24px;
+}
+
+.home-primary-cover {
+  min-height: 240px;
+  background-size: cover;
+  background-position: center center;
+  border-right: 1px solid var(--sv-border);
+}
+
+.home-primary-body {
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+}
+
+.home-primary-title {
+  margin: 0;
+  font-size: 20px;
   font-weight: 700;
   color: var(--sv-text-primary);
 }
 
-.home-subtitle {
+.home-primary-list {
   margin: 0;
-  font-size: 15px;
-  color: var(--sv-text-secondary);
-  text-align: center;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--sv-text-regular);
+  line-height: 1.5;
 }
 
-/* 四张卡片：栅格排布，窄屏换两列 */
+.home-primary-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.home-primary-server {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--sv-border);
+  font-size: 12px;
+  color: var(--sv-text-secondary);
+}
+
+.home-server-label {
+  font-weight: 600;
+  color: var(--sv-text-regular);
+}
+
+.home-server-cmd {
+  font-family: var(--sv-font-mono);
+  background: var(--sv-bg-input);
+  border: 1px solid var(--sv-border);
+  border-radius: var(--sv-radius);
+  padding: 2px 8px;
+  color: var(--sv-text-primary);
+}
+
+/* 次级区：两张小卡 */
+.home-secondary-section {
+  width: 100%;
+}
+
 .home-cards {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
 }
 
-@media (max-width: 1000px) {
-  .home-cards {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-/* 卡片质感：面板底 + border-strong + 顶缘高光 + 面板投影（theme.css 组合） */
 .home-card {
   background: var(--sv-bg-panel);
-  border: 1px solid var(--sv-border-strong);
-  border-radius: var(--sv-radius-lg);
-  box-shadow: var(--sv-inset-highlight), var(--sv-shadow-panel);
+  border: 1px solid var(--sv-border);
+  border-radius: var(--sv-radius-lg, 10px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 
-/* 顶部背景图带：真实视图截图 cover 裁剪 */
 .home-card-cover {
-  height: 120px;
+  height: 130px;
   background-size: cover;
   background-position: center top;
   border-bottom: 1px solid var(--sv-border);
-  flex: none;
 }
 
 .home-card-body {
-  padding: 14px 16px 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -197,23 +323,82 @@ export default {
   color: var(--sv-text-primary);
 }
 
-.home-card-desc {
+.home-card-scene {
   font-size: 13px;
-  line-height: 1.55;
   color: var(--sv-text-secondary);
-  flex: 1;
+  line-height: 1.5;
 }
 
-.home-card-btn {
-  align-self: flex-start;
+.home-card-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--sv-text-regular);
 }
 
-/* 底部规划中格式：低调一行 */
-.home-planned {
+.home-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.home-step-num {
+  font-style: normal;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--sv-bg-input);
+  border: 1px solid var(--sv-border);
+  font-size: 11px;
+  color: var(--sv-text-secondary);
+}
+
+.home-step-arrow {
+  color: var(--sv-text-secondary);
+}
+
+.home-card-out {
+  font-size: 12px;
+  color: var(--sv-text-secondary);
+}
+
+/* "桥 3"指引句（EEG 卡独有）：与 out 同级的小字说明 */
+.home-card-bridge {
+  font-size: 12px;
+  color: var(--sv-accent);
+}
+
+.home-card-actions {
   margin-top: auto;
-  padding: 40px 0 8px;
-  font-size: 13px;
-  color: var(--sv-text-muted);
+  padding-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.home-planned {
+  margin-top: 28px;
+  font-size: 12px;
+  color: var(--sv-text-secondary);
   text-align: center;
+}
+
+@media (max-width: 760px) {
+  .home-primary-card {
+    grid-template-columns: 1fr;
+  }
+  .home-primary-cover {
+    min-height: 160px;
+    border-right: none;
+    border-bottom: 1px solid var(--sv-border);
+  }
+  .home-cards {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

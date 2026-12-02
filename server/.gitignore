@@ -1,0 +1,7 @@
+# server/ 下的不入库产物
+tests/output/
+.pytest_cache/
+*.egg-info/
+# 独立后端环境（brainpy / spinnaker2）的虚拟环境与缓存
+envs/*/.venv/
+envs/*/.pytest_cache/

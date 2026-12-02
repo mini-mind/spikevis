@@ -1,82 +1,102 @@
 # Spike Vis
 
-浏览器里的神经生理与类脑全流程工具台。从植入微电极的放电记录、头皮脑电，到脉冲神经网络模型，都能在同一处打开、查看、标注与编辑。所有解析都在本地浏览器里完成，数据不上传。开源，MIT 许可。
+Open-source spiking-network workbench: edit NIR models visually, simulate them in the browser, and run the same model on real neuromorphic frameworks (Norse, snnTorch, Sinabs, SpikingJelly, Rockpool, Nengo, Brian2, Spyx, BrainPy, jaxsnn, SpiNNaker2) through a local service, with every backend aligned to the same semantics. MIT licensed.
 
-打开文件时按扩展名自动选择对应视图，无需手动切换。
+Opening a file picks the matching view automatically by extension.
 
-## 能力矩阵
+![NIR editor with the simulation panel: backend list, run controls and cross-backend comparison](docs/screenshot-hero.jpg)
 
-| 格式 | 能力 | 状态 |
+Online demo: https://mini-mind.github.io/spikevis/
+
+## Why
+
+NIR defines a network's structure and parameters, but not how it behaves at run time. Each framework discretizes the equations its own way and uses its own units and reset rules, so the same file can behave differently — or silently wrongly — on every backend. Spike Vis makes that visible and reproducible: one model, one input, every framework, side by side.
+
+## Capabilities
+
+| Module | What it does | Status |
 |---|---|---|
-| EDF / EDF+ / BDF | 多通道波形查看与事件标注，导出标注 TSV | 已支持 |
-| NWB | 放电光栅查看与单元打标，导出 phy 兼容会话包 | 已支持 |
-| NIR | 网络查看与精确编辑，无损读写 | 已支持 |
-| ONNX | 模型导入，自动转换进 NIR 编辑器 | 已支持 |
-| BrainVision · SNIRF/fNIRS · NeuroML 等 | 更多采集与交换格式 | 开发中 |
+| NIR editor | Drag-and-drop node palette, weight heatmaps, channel pruning, subgraph grouping, lossless read/write, compatibility report and per-framework loading snippets | Available |
+| In-browser simulation | Reference engine (exact exponential solution, Web Worker), spike raster and membrane-potential probes, NIRData import/export, TSV download, export to NWB | Available |
+| Local simulation service | `spikevis-server`: runs the model on installed frameworks, checks loadability, compares every backend against the reference | Available |
+| ONNX import | BatchNorm folding, ReLU mapping (Threshold / LIF / IF firing-rate conversion), optional MaxPool replacement | Available |
+| EDF / EDF+ / BDF | Multi-channel EEG waveform viewing and event annotation, TSV export | Companion tool |
+| NWB | Spike raster viewing, unit labeling, phy-compatible export, recorded spikes usable as a simulation stimulus | Companion tool |
 
-![数据打标视图：单元列表、放电光栅与标签侧栏](docs/screenshot-nwb.png)
+## Every backend speaks the same semantics
 
-![EEG 波形视图：多通道堆叠、事件标注侧栏](docs/screenshot-eeg.png)
+The service aligns each framework to one definition before running: the requested step size is honored, time constants are converted from seconds to steps, input resistance, leak and reset potential are applied, at most one spike per step, strict threshold, membrane potential reported in NIR units. Neurons are always computed by the framework's own neuron classes; if a framework cannot express a node, it is reported as unsupported rather than run with wrong numbers. What remains different is the one thing that is genuinely the framework's: how it discretizes the equations.
 
-在线使用：https://mini-mind.github.io/spikevis/
+One LIF neuron (time constant 20 ms, constant current 1.5, threshold 1, step 1 ms):
 
-English version: [README_EN.md](README_EN.md)
+| Discretization | Backends | First-step potential | First spike |
+|---|---|---|---|
+| Exact exponential solution | Reference engine, Sinabs, Rockpool, Nengo | 0.0732 | step 22 |
+| Explicit Euler | Norse, snnTorch, SpikingJelly, Brian2, Spyx, BrainPy | 0.0750 | step 22 |
 
-## 四种模式
+The same spiking decoder (trained in SpikingJelly, exported to NIR, 180 held-out EEGMMIDB trials), run on every backend that supports its node types:
 
-### EEG 波形浏览与标注
+| Backend | Accuracy | Spike count in the first spiking layer |
+|---|---|---|
+| Reference engine, Norse, snnTorch, Sinabs, SpikingJelly | 0.667 | 4,458,502 — identical on all five |
 
-- 打开 .edf / .bdf（含传统扩展名 .rec），多通道堆叠滚动查看。
-- 时间窗缩放（每屏秒数）与灵敏度控制（µV/格），可按临床惯例负向上显示。
-- EDF+ 注释只读展示，与用户标注区分。
-- 快捷键事件标注：`1` = 伪迹，`2` = 棘波，`3` = 标记，`0` 删除光标附近最近事件；支持撤销/重做。
-- 导出标注 TSV（onset_s + label 两列，只含用户标注事件）。
-- 大文件走 worker 分窗读取，只有当前时间窗的数据进内存。
+Halving the step size to 0.5 ms halves the first-step potential and doubles the time to first spike on every backend; the alignment test suite fails if any backend drops the input-resistance term.
 
-### NWB 数据打标
+Not connected: Lava and Lava-DL (no official NIR entry point, upstream archived) and hxtorch (needs a proprietary toolchain). jaxsnn and SpiNNaker2 accept only restricted graph shapes (homogeneous layers / binary input), which the compatibility check reports per model.
 
-- 打开本地 NWB 文件（上限 500 MB、2000 个单元，超限明确报错）。
-- 放电光栅查看：单元列表与光栅同步滚动，支持时间窗缩放。
-- 快捷键标注：`1` = good，`2` = mua，`3` = noise，`0` = 清除；`N` 跳转下一个未标注单元。
-- 撤销/重做。
-- 导出 phy 兼容会话包（zip，含 10 个文件，可在 phy 或 SpikeInterface 中打开，附单元 id 映射表）。
+## EEG decoding benchmarks
 
-### NIR 编辑器
+Cross-subject splits, mean ± std over 6 random seeds, produced by the scripts in [server/scripts/eeg/README.md](server/scripts/eeg/README.md) (Chinese):
 
-- 打开官方 `.nir` 文件，查看网络结构、节点参数与输入输出形状推断。
-- 画布编辑：新建节点、连线、断开、重命名、删除，支持撤销重做。
-- 通道剪枝：裁剪通道后上下游节点权重自动联动。
-- 成组与子图：将多个节点编组，双击进入子图内部编辑。
-- 无损读写：保存的 `.nir` 文件与官方 Python 库（nir）逐位兼容。
+| Route | EEGMMIDB, 109 subjects (4,918 trials) | OpenBMI public validation set (1,728 trials) |
+|---|---|---|
+| Classic FBCSP | 0.639 ± 0.023 | 0.685 |
+| EEGNet converted to IF neurons (firing-rate) | 0.810 ± 0.003 | 0.706 |
+| SpikingJelly, directly trained spiking network | 0.788 ± 0.008 | 0.677 |
 
-### ONNX 导入
+Running the exported NIR networks in this tool's reference engine reproduces the training side exactly for the SpikingJelly network (0.792 = 0.792); the EEGNet-to-IF conversion is approximate (0.806 → 0.790). OpenBMI numbers are on the public validation set and are not comparable with challenge results measured on private test sets.
 
-- 打开 `.onnx` 模型，自动转换进 NIR 编辑器。
-- 转换前可选 ReLU 映射：阈值单元（Threshold）或脉冲神经元（LIF，可设时间常数与阈值电压）。
-- 不支持的算子明确列出并说明原因，不静默丢弃。
-- 转换产物与原生 `.nir` 完全同管线：编辑、校验、导出。
+## Quick start
 
-## 本地运行
+Editing, ONNX import and the reference simulation work in the browser with no setup. To run real frameworks:
 
-依赖 Node 22。
+1. Install the service (requires [uv](https://docs.astral.sh/uv/)):
+   ```bash
+   cd server && uv sync                      # main environment: service and most backends
+   cd server/envs/brainpy && uv sync         # BrainPy (its jax version conflicts with the main env)
+   cd server/envs/spinnaker2 && uv sync      # SpiNNaker2 (upstream pins an older nir)
+   ```
+2. Build the web app and let the service host it (same origin, token passed automatically):
+   ```bash
+   pnpm build                                 # repository root, produces dist/
+   cd server && uv run spikevis-server --static ../dist
+   ```
+   The terminal prints a URL that carries the token, like `http://127.0.0.1:8765/spikevis/#token=…`.
+3. Open the URL, load a `.nir`, click **Simulation**, pick backends and run. The comparison table lists the per-node deviation of each backend against the browser reference.
+
+Without `--static`, run `uv run spikevis-server` and paste the token into the simulation panel of the hosted web app.
+
+## Companion tools
+
+- **EEG annotation (EDF / EDF+ / BDF / REC)**: lazy-loaded multi-channel waveform browsing, keyboard event marking (`1`/`2`/`3`/`0`), exports `onset_s / duration_s / label` TSV for MNE / EEGLAB / BIDS.
+- **Unit review (NWB)**: synchronized unit list and spike raster, keyboard labeling (`good` / `mua` / `noise`), export of a phy-compatible session archive. Recorded spikes can be binned and used directly as a stimulus in the simulation panel.
+
+## Development
+
+Requires Node 22 and pnpm.
 
 ```bash
-pnpm install   # 或 npm install（仓库用 pnpm 锁定依赖）
-npm run dev
+pnpm install
+pnpm dev        # http://localhost:5173
+pnpm test       # node --test + Python cross-checks against the official nir / onnx / pyedflib libraries
+cd server && uv run pytest
+pnpm build
 ```
 
-访问 `http://localhost:5173`。构建与测试：
+End-user documentation is in the in-app **Docs** dialog. The internal development guide is not part of the repository.
 
-```bash
-npm run build
-npm test
-```
+## License
 
-## 文档
+MIT, see [LICENSE](LICENSE).
 
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)：开发规范，包括架构约定、视图路由、校验与导出规则、测试与发布流程。
-- 面向使用者的操作说明在应用内"帮助"菜单中。
-
-## 许可证
-
-MIT，见 [LICENSE](LICENSE)。
+[中文说明](README.zh-CN.md)

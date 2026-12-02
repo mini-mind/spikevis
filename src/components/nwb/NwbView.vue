@@ -19,6 +19,10 @@
         <button class="dv-open-button" :disabled="loading" @click="openFileBrowser">
           {{ t('data.dropOpen') }}
         </button>
+        <button class="dv-sim-button" :disabled="importing" @click="importFromSim">
+          {{ t('nwb.importFromSim') }}
+        </button>
+        <div v-if="importing" class="dv-loading">{{ t('nwb.importing') }}</div>
         <div class="dv-hint">{{ t('data.dropHint') }}</div>
         <div class="dv-hint dv-hint-strong">{{ t('data.dropPrivacy') }}</div>
         <div class="dv-hint">{{ t('data.dropLimit') }}</div>
@@ -41,12 +45,18 @@
     <div v-else class="dv-loaded">
       <div class="dv-status">
         <span class="dv-status-file">{{ fileName }}</span>
+        <!-- 来源说明：仿真导出的 NWB 与真实文件在视觉上区分开（桥 2） -->
+        <span v-if="simSource" class="dv-status-sim">{{ t('nwb.simSource', { backend: simSource.backend, dt: simSource.dt }) }}</span>
         <span class="dv-status-counts">{{ t('data.statusCounts', { units: unitsCount, spikes: fmtInt(spikeTotal) }) }}</span>
         <span class="dv-status-labeled">{{ t('data.statusLabeled', { done: labeledCount, total: unitsCount }) }}</span>
         <!-- 抽稀提示（design-UX §9 正式落点，B2 临时调试条撤除后移到这里） -->
         <span v-if="oversample.stride > 1" class="dv-status-oversample">
           {{ t('data.oversampleHint', { n: fmtInt(oversample.points), stride: oversample.stride }) }}
         </span>
+        <button class="dv-sim-mini" :disabled="importing" @click="importFromSim">
+          {{ t('nwb.importFromSim') }}
+        </button>
+        <span v-if="importing" class="dv-status-sim-importing">{{ t('nwb.importing') }}</span>
       </div>
       <div class="dv-columns">
         <!-- 列表与光栅同一滚动容器：行高一致，天然同步滚动，零同步代码 -->
@@ -112,10 +122,11 @@
  *    结论不超出数据）。解析层 issues 保留在数据结构里供 G2 决策，界面不出示，
  *    data.loadNoteBad 死 key 已随本决定删除。
  */
-import { ref, shallowRef, computed, nextTick, onActivated, onBeforeUnmount } from 'vue';
+import { ref, shallowRef, computed, nextTick, onMounted, onActivated, onBeforeUnmount } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { NwbSession, createZip } from '../../core/nwb/index.js';
-import { t, tLabel } from '../../i18n/index.js';
+import { t, tLabel, tOr } from '../../i18n/index.js';
+import { useService } from '../../app/context.js';
 import UnitList from './UnitList.vue';
 import RasterView from './RasterView.vue';
 import LabelPanel from './LabelPanel.vue';
@@ -154,6 +165,14 @@ export default {
     const anchorRow = ref(null);
     const exporting = ref(false); // 导出防重入（B4）
 
+    // ---- 桥 2：从仿真导入（经 src/app 服务：simulationService.exportNwb +
+    //      documentService.doc；本模块不再 import io/nwbExportClient）----
+    const documentService = useService('document');
+    const sim = useService('simulation');
+    const nwb = useService('nwb');
+    const importing = ref(false); // 仿真导入防重入
+    const simSource = ref(null); // { backend, dt }：来源说明（真实文件打开时置空）
+
     let session = null; // 与 sessionRaw 同对象；close 时置 null
     let labelStore = null; // 会话的标签仓库（session.labels）
     let unsubLabels = null; // store 订阅退订函数
@@ -180,7 +199,10 @@ export default {
       return c;
     });
 
-    /** 撤销/重做 + 有无文件的状态上报（App 按 route 喂给 AppTopBar；hasFile 管导出条目可用态） */
+    /** 撤销/重做 + 有无文件的状态上报（App 按 route 喂给 AppTopBar；hasFile 管导出条目可用态）。
+     *  上报的同时把当前会话只读适配器推进 nwbService（原 App 在 label-state 事件里
+     *  反射捕获 activeViewRef.sessionRaw 的那份逻辑；时机与原实现一致——closeSession
+     *  的上报发生在会话关闭前，适配器保持可用，与旧行为相同）。 */
     const emitLabelState = () => {
       emit('label-state', {
         canUndo: !!(labelStore && labelStore.canUndo()),
@@ -189,6 +211,27 @@ export default {
         redoLabel: labelStore ? labelStore.nextRedoLabel() : '',
         hasFile: !!labelStore,
       });
+      pushSessionAdapter();
+    };
+
+    /** 会话 -> nwbService 的只读适配器（units / spike_times / 时长；浅引用不进深度响应式） */
+    const pushSessionAdapter = () => {
+      if (!session) {
+        nwb.setSession(null);
+        return;
+      }
+      try {
+        const units = session.units;
+        nwb.setSession({
+          unitsCount: units.n,
+          unitIds: Array.from(units.ids, (x) => Number(x)),
+          durationS: session.meta.durationS,
+          getSpikeTimes: (unitRow) => session.readSpikeTimes(unitRow),
+        });
+      } catch (e) {
+        // 会话已关闭：适配器立即置空（openFile 也会走 emitLabelState，这里是兜底）
+        nwb.setSession(null);
+      }
     };
 
     // ---- 打开文件（守卫 -> session -> 状态 -> 打点）----
@@ -211,6 +254,7 @@ export default {
       loading.value = true;
       try {
         await closeSession();
+        simSource.value = null; // 换文件清来源说明（仿真导入成功后由 importFromSim 重新置上）
         const s = await NwbSession.open(file, { onProgress: () => {} });
         // 守卫 2：单元上限 2000（canvas 高度 32767px，预注册规模假设）
         if (s.meta.unitsCount > MAX_UNITS) {
@@ -263,6 +307,58 @@ export default {
       if (code === 'invalidHdf5') return t('data.invalidHdf5');
       if (code === 'noUnits') return t('data.noUnits');
       return t('data.workerFailed');
+    };
+
+    // ---- 桥 2：内存 NWB 字节入口 + 从仿真导入 ----
+
+    /**
+     * 打开内存中的 NWB 字节（桥 2）：与 openFile 走同一后续流程——
+     * NwbSession.open 需要浏览器 File/Blob，用 File([bytes]) 包装即可。
+     * @param {Uint8Array} bytes NWB 文件字节
+     * @param {string} name 展示用文件名
+     */
+    const openBytes = async (bytes, name = 'simulation.nwb') => {
+      const file = new File([bytes], name, { type: 'application/x-nwb' });
+      await openFile(file);
+    };
+
+    /**
+     * "从仿真导入"：编辑器文档 + 已连接的本机仿真服务 -> /export-nwb -> openBytes。
+     * 运行参数用 simulationService 的缺省配方（reference 后端、dt 1e-3、1000 步、
+     * 泊松刺激、全图探针）；未打开模型或未连接服务时明确提示。
+     */
+    const importFromSim = async () => {
+      if (importing.value) return;
+      const doc = documentService.doc.value;
+      const online = sim.status.value === 'online';
+      if (!doc || !sim.client.value || !online) {
+        ElMessage.warning(t('nwb.importNeedDoc'));
+        return;
+      }
+      importing.value = true;
+      try {
+        const bytes = await sim.exportNwb(doc, { probes: ['*'] });
+        await openBytes(bytes, 'simulation.nwb');
+        simSource.value = {
+          backend: sim.exportNwbDefaults.backend,
+          dt: sim.exportNwbDefaults.dt,
+        };
+        ElMessage.success(
+          t('nwb.importDone', {
+            units: unitsCount.value,
+            spikes: fmtInt(spikeTotal.value),
+          }),
+        );
+      } catch (e) {
+        console.error('[data-view] 仿真导入失败:', e);
+        // 错误码文案优先查 sim.error.*（服务端错误码透传），回退原始 message
+        const label = e && e.code
+          ? tOr(`sim.error.${e.code}`, e.message || '')
+          : (e && e.message) || '';
+        ElMessage.error(label ? `${t('nwb.importFailed')}：${label}` : t('nwb.importFailed'));
+      } finally {
+        importing.value = false;
+      }
     };
 
     const closeSession = async () => {
@@ -485,6 +581,11 @@ export default {
 
     // KeepAlive 回前台重发一次当前状态（label-state 分槽：App 按 route 各留一个槽，
     // 这里保证切回视图时槽位立即刷新为页壳的真实读数）
+    // 挂载即向 nwbService 注册"打开内存中的 NWB 字节"入口（桥 2 的对外入口）
+    onMounted(() => {
+      nwb.attach({ openBytes });
+    });
+
     onActivated(() => {
       emitLabelState();
     });
@@ -518,6 +619,10 @@ export default {
       TIMELINE_H,
       fmtInt,
       openFile,
+      openBytes,
+      importFromSim,
+      importing,
+      simSource,
       openFileBrowser,
       onFileSelect,
       onRowClick,
@@ -611,6 +716,28 @@ export default {
 }
 
 .dv-open-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* 从仿真导入（桥 2）：次级入口，描边按钮排在打开文件主按钮之后 */
+.dv-sim-button {
+  margin-top: 2px;
+  padding: 8px 20px;
+  font-size: 14px;
+  color: var(--sv-text-primary);
+  background: var(--sv-bg-node);
+  border: 1px solid var(--sv-border);
+  border-radius: var(--sv-radius);
+  cursor: pointer;
+}
+
+.dv-sim-button:hover {
+  border-color: var(--sv-primary);
+  color: var(--sv-primary-hover);
+}
+
+.dv-sim-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -735,6 +862,42 @@ export default {
 
 /* 状态条里的抽稀提示（design-UX §9：超 20 万点抽稀显示并提示） */
 .dv-status-oversample {
+  color: var(--sv-warning-bright);
+}
+
+/* 来源说明（桥 2）：仿真导出的 NWB 与真实文件在视觉上区分 */
+.dv-status-sim {
+  padding: 1px 10px;
+  font-size: 13px;
+  color: var(--sv-primary-hover);
+  border: 1px solid var(--sv-primary);
+  border-radius: 999px;
+  background: var(--sv-bg-node);
+}
+
+/* 状态条里的"从仿真导入"小按钮与进行中提示 */
+.dv-sim-mini {
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--sv-text-secondary);
+  background: transparent;
+  border: 1px solid var(--sv-border);
+  border-radius: var(--sv-radius);
+  cursor: pointer;
+}
+
+.dv-sim-mini:hover {
+  border-color: var(--sv-primary);
+  color: var(--sv-primary-hover);
+}
+
+.dv-sim-mini:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dv-status-sim-importing {
+  font-size: 13px;
   color: var(--sv-warning-bright);
 }
 </style>

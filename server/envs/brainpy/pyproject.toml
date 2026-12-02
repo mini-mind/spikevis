@@ -1,0 +1,11 @@
+# BrainPy 后端的独立环境：它需要的 jax 版本与主环境里 spyx 锁定的 jax 不一致，
+# 装不进同一个进程，所以单独建环境、由服务以子进程方式调用。
+# 依赖走官方 PyPI（国内镜像缺 brainstate/brainevent 的新版本，旧版与 jax 0.5 不兼容）。
+[project]
+name = "spikevis-env-brainpy"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["brainpy>=2.9.0", "jax>=0.9.0", "numpy", "nir==1.0.8"]
+
+[tool.uv]
+package = false

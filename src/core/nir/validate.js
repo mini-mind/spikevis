@@ -291,7 +291,9 @@ function diffGraphNames(beforeGraph, afterGraph) {
   const changed = new Set();
   const beforeNodes = beforeGraph.children || {};
   const afterNodes = afterGraph.children || {};
-  const metaSame = (a, b) => JSON.stringify(a || {}) === JSON.stringify(b || {});
+  // 元数据里的整数字组可能是 BigInt（i64），原生 JSON.stringify 会抛错，先转成字符串再比
+  const metaJson = (m) => JSON.stringify(m || {}, (_k, x) => (typeof x === 'bigint' ? `${x}` : x));
+  const metaSame = (a, b) => metaJson(a) === metaJson(b);
   const fieldsDiffer = (before, after) => {
     const keys = new Set([...Object.keys(before.fields || {}), ...Object.keys(after.fields || {})]);
     if (!metaSame(before.metadata, after.metadata)) return true;

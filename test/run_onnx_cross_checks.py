@@ -13,8 +13,14 @@ dump 到 test/output/onnx_ref.json，并把转换产物写到 test/output/onnx_c
 2. NIR 层：用官方 nir 库读回 node 写出的 onnx_converted_*.nir，核对节点名/类型/
    边（含顺序）、reluAsLif 变体的 tau/v_threshold 逐位值（float32 精确比较）。
 3. 拒绝路径：node dump 的 rejected 清单必须 == 声明清单，且对应 .nir 文件不存在。
-4. 阴性对照（两处）：故意改错一个 checksum 必须报出差异；故意改错一条 NIR 边
-   必须报出差异。
+4. BN 折叠对拍（compare_bn_fold_layer，conv_bn fixture）：原 ONNX 模型 numpy 前向
+   vs 折叠权重直接前向（权重取自官方 nir 库读回的 onnx_converted_conv_bn.nir）
+   逐元素相对差 <= 1e-5；折叠权重对公式 W·s / (b−mean)·s+beta 逐元素 <= 1e-6；
+   阴性对照：漏乘 gamma 的错折叠必须差 > 1e-2。
+5. maxPoolAsAvg 读回（compare_maxpool_layer）：nir 库读回 onnx_converted_maxpool.nir，
+   核对节点类型/边/AvgPool2d 字段（对声明值与 node dump 两边）；阴性对照见主函数第 3 处。
+6. 阴性对照（三处）：故意改错一个 checksum 必须报出差异；故意改错一条 NIR 边
+   必须报出差异；故意改错 maxpool 的 AvgPool2d 字段必须报出差异。
 
 环境注记（2026-11-29 实测）：本环境的 onnx 1.23.2 wheel 未注册 op schema
 （onnx.defs 为空），onnx.checker 报 "No Op registered"，shape_inference 静默返回空。
@@ -112,7 +118,67 @@ DECLARED = {
         'lif': {'relu1': {'tau': np.float32(0.03), 'v_threshold': np.float32(0.8), 'shape': (8,)},
                 'relu2': {'tau': np.float32(0.03), 'v_threshold': np.float32(0.8), 'shape': (3,)}},
     },
+    # B2 新增：BN 折叠判据主 fixture（默认转换 = 两个 BN 都折叠）
+    'conv_bn': {
+        'ops': ['Conv', 'BatchNormalization', 'ReLU', 'Flatten', 'Gemm', 'BatchNormalization'],
+        'outputs': {'y': [1, 5]},
+        'rejected': None,
+        'nir_file': 'onnx_converted_conv_bn.nir',
+        # 输出节点名 = 改接后的最终张量名 'g'（与 matmul_add 产出 'h' 的约定一致）
+        'nir_children': {'x': 'Input', 'conv1': 'Conv2d', 'relu1': 'Threshold',
+                         'flatten1': 'Flatten', 'gemm1': 'Affine', 'g': 'Output'},
+        'nir_edges': [['x', 'conv1'], ['conv1', 'relu1'], ['relu1', 'flatten1'],
+                      ['flatten1', 'gemm1'], ['gemm1', 'g']],
+    },
+    # B2 新增：MaxPool 默认拒绝（maxPoolAsAvg 产物单独在 compare_maxpool_layer 核对）
+    'maxpool': {
+        'ops': ['Conv', 'MaxPool', 'Flatten', 'Gemm'],
+        'outputs': {'y': [1, 4]},
+        'rejected': ['MaxPool'],
+        'nir_file': None,
+        'nir_children': None,
+        'nir_edges': None,
+    },
+    # B2 新增：BN 输出被两个节点消费 -> 折叠拒绝（错误码 bn-unfoldable，node 侧以
+    # rejected=['BatchNormalization'] + rejectCode 记入 dump）
+    'bn_multi_consumer': {
+        'ops': ['Conv', 'BatchNormalization', 'ReLU', 'Flatten'],
+        'outputs': {'r': [1, 3, 4, 4], 'f': [1, 48]},
+        'rejected': ['BatchNormalization'],
+        'nir_file': None,
+        'nir_children': None,
+        'nir_edges': None,
+    },
 }
+
+# maxpool fixture 的 maxPoolAsAvg=true 产物判据（跑前写死，= gen_onnx_samples.py 头注释第 9 节）
+MAXPOOL_AS_AVG_DECLARED = {
+    'nir_file': 'onnx_converted_maxpool.nir',
+    'nir_children': {'x': 'Input', 'conv1': 'Conv2d', 'maxpool1': 'AvgPool2d',
+                     'flatten1': 'Flatten', 'gemm1': 'Affine', 'y': 'Output'},
+    'nir_edges': [['x', 'conv1'], ['conv1', 'maxpool1'], ['maxpool1', 'flatten1'],
+                  ['flatten1', 'gemm1'], ['gemm1', 'y']],
+    'avgpool': {'kernel_size': [2, 2], 'stride': [2, 2], 'padding': [0, 0]},
+    'warning': {'code': 'maxpool-as-avg', 'node': 'maxpool1'},
+}
+
+# conv_bn 数值判据（跑前写死）：
+#   - 原 ONNX 模型 numpy 前向 vs 折叠权重直接前向：逐元素相对差 <= 1e-5
+#   - 折叠权重 vs 公式 W·s / (b−mean)·s+beta（float64 算完 cast f32）：逐元素 <= 1e-6
+#   - 阴性对照（漏乘 gamma）：错折叠权重 vs 实际折叠权重 相对差 > 1e-2
+BN_FOLD_TOL_FORWARD = 1e-5
+BN_FOLD_TOL_FORMULA = 1e-6
+BN_FOLD_NEGATIVE_MIN = 1e-2
+
+# conv_bn 输入用生成器同款查表（确定性；TABLE 见 gen_onnx_samples.py）
+BN_TABLE = [0.5, -1.25, 0.25, -0.375, 1.5, -2.0, 0.125, 3.0]
+
+
+def bn_input_array(shape, offset=40):
+    """conv_bn 的确定性输入张量（查表循环取值，float32）。"""
+    n = int(np.prod(shape))
+    vals = [BN_TABLE[(offset + i) % len(BN_TABLE)] for i in range(n)]
+    return np.array(vals, dtype=np.float32).reshape(shape)
 
 
 def compare_onnx_layer(dump, failures):
@@ -229,6 +295,146 @@ def compare_nir_layer(dump, failures):
     return details
 
 
+def conv2d_valid_stride1(x, w, b):
+    """numpy 参考 Conv（valid、stride=1、无 group/dilation；fixtures 都是这个形态）。
+
+    float32 累加，与"折叠权重直接前向"共用同一实现——两者对比隔离出的是折叠差异，
+    不是卷积实现差异。
+    """
+    batch, _, h, wd = x.shape
+    oc, _, kh, kw = w.shape
+    oh, ow = h - kh + 1, wd - kw + 1
+    out = np.zeros((batch, oc, oh, ow), dtype=np.float32)
+    for o in range(oc):
+        acc = np.zeros((batch, oh, ow), dtype=np.float32)
+        for ic in range(x.shape[1]):
+            for ky in range(kh):
+                for kx in range(kw):
+                    acc += x[:, ic, ky:ky + oh, kx:kx + ow] * w[o, ic, ky, kx]
+        out[:, o] = acc + np.float32(b[o] if b is not None else 0.0)
+    return out
+
+
+def bn_infer(x, g, beta, mu, var, eps=1e-5):
+    """推理模式 BatchNormalization（按通道参数；通道 = 第 1 轴，兼容 2d/4d 激活）。"""
+    tail = (1, -1) + (1,) * (x.ndim - 2)  # 4d -> (1,C,1,1)，2d -> (1,C)
+    out = (x - mu.reshape(tail)) / np.sqrt(var.reshape(tail) + np.float32(eps)) \
+        * g.reshape(tail) + beta.reshape(tail)
+    return out.astype(np.float32)
+
+
+def bn_factor(g, var, eps=1e-5):
+    """折叠因子 s = gamma / sqrt(var + eps)，float64 域（与 node 侧同一公式）。"""
+    return g.astype(np.float64) / np.sqrt(var.astype(np.float64) + np.float64(eps))
+
+
+def max_rel_diff(a, b):
+    """逐元素相对差的最大值（分母取参照的绝对值，下限 1e-12 防除零）。"""
+    a64 = np.asarray(a, dtype=np.float64)
+    b64 = np.asarray(b, dtype=np.float64)
+    denom = np.maximum(np.abs(b64), 1e-12)
+    return float(np.max(np.abs(a64 - b64) / denom))
+
+
+def compare_bn_fold_layer(dump, failures):
+    """conv_bn 的 BN 折叠对拍：ONNX 原模型 numpy 前向 vs 折叠权重直接前向。
+
+    折叠权重取自官方 nir 库读回的 onnx_converted_conv_bn.nir（node 侧转换产物），
+    不共享 node 的折叠代码。返回差异数据（阴性对照复用）。
+    """
+    details = []
+    model = onnx.load(os.path.join(FIXTURES, 'conv_bn.onnx'))
+    init = {t.name: numpy_helper.to_array(t).astype(np.float32) for t in model.graph.initializer}
+    w1, b1 = init['W1'], init['b1']
+    g1, beta1, mu1, var1 = init['g1'], init['beta1'], init['mu1'], init['var1']
+    w2, g2, beta2, mu2, var2 = init['W2'], init['g2'], init['beta2'], init['mu2'], init['var2']
+    eps = 1e-5  # fixture 里 BatchNormalization 的 epsilon（f32 存储，f64 参与计算）
+
+    x = bn_input_array((1, 2, 6, 6))
+    # 原模型前向：Conv -> BN -> ReLU -> Flatten -> Gemm -> BN
+    ref = conv2d_valid_stride1(x, w1, b1)
+    ref = np.maximum(bn_infer(ref, g1, beta1, mu1, var1, eps), 0.0)
+    ref = ref.reshape(1, -1)
+    ref = ref @ w2
+    ref = bn_infer(ref, g2, beta2, mu2, var2, eps)
+
+    # 折叠权重直接前向：权重来自 nir 库读回（node 折叠产物）
+    g = nir.read(os.path.join(OUT, 'onnx_converted_conv_bn.nir'))
+    conv, gemm = g.nodes['conv1'], g.nodes['gemm1']
+    w1f = np.asarray(conv.weight, dtype=np.float32).reshape(w1.shape)
+    b1f = np.asarray(conv.bias, dtype=np.float32)
+    w2f = np.asarray(gemm.weight, dtype=np.float32).reshape(w2.T.shape)  # NIR [out,in]
+    b2f = np.asarray(gemm.bias, dtype=np.float32)
+    got = conv2d_valid_stride1(x, w1f, b1f)
+    got = np.maximum(got, 0.0).reshape(1, -1)
+    got = got @ w2f.T + b2f
+
+    d_fwd = max_rel_diff(got, ref)
+    if not (d_fwd <= BN_FOLD_TOL_FORWARD):
+        details.append(f'conv_bn: folded forward vs original onnx forward rel diff {d_fwd:.3e} > {BN_FOLD_TOL_FORWARD}')
+
+    # 折叠权重对公式（float64 算完 cast f32）
+    s1 = bn_factor(g1, var1, eps)
+    s2 = bn_factor(g2, var2, eps)
+    want_w1 = (w1.astype(np.float64) * s1.reshape(-1, 1, 1, 1)).astype(np.float32)
+    want_b1 = ((b1.astype(np.float64) - mu1) * s1 + beta1).astype(np.float32)
+    want_w2 = (w2.T.astype(np.float64) * s2.reshape(-1, 1)).astype(np.float32)
+    want_b2 = (beta2 - mu2 * s2).astype(np.float32)
+    d_w1 = max_rel_diff(w1f, want_w1)
+    d_b1 = max_rel_diff(b1f, want_b1)
+    d_w2 = max_rel_diff(w2f, want_w2)
+    d_b2 = max_rel_diff(b2f, want_b2)
+    for name, d in (('conv weight', d_w1), ('conv bias', d_b1), ('gemm weight', d_w2), ('gemm bias', d_b2)):
+        if not (d <= BN_FOLD_TOL_FORMULA):
+            details.append(f'conv_bn: folded {name} vs formula rel diff {d:.3e} > {BN_FOLD_TOL_FORMULA}')
+
+    # 阴性对照数据：漏乘 gamma 的错折叠（s 只剩 1/sqrt(var+eps)）
+    ng1 = 1.0 / np.sqrt(var1.astype(np.float64) + np.float64(eps))
+    ng2 = 1.0 / np.sqrt(var2.astype(np.float64) + np.float64(eps))
+    wrong = {
+        'conv weight': (w1.astype(np.float64) * ng1.reshape(-1, 1, 1, 1)).astype(np.float32),
+        'conv bias': ((b1.astype(np.float64) - mu1) * ng1 + beta1).astype(np.float32),
+        'gemm weight': (w2.T.astype(np.float64) * ng2.reshape(-1, 1)).astype(np.float32),
+        'gemm bias': (beta2 - mu2 * ng2).astype(np.float32),
+    }
+    return details, got, ref, wrong
+
+
+def compare_maxpool_layer(dump, failures):
+    """maxpool fixture 的 maxPoolAsAvg 产物：官方 nir 库读回，对声明值与 node dump 双边核对。"""
+    details = []
+    path = os.path.join(OUT, MAXPOOL_AS_AVG_DECLARED['nir_file'])
+    g = nir.read(path)
+    types = {k: type(v).__name__ for k, v in g.nodes.items()}
+    if types != MAXPOOL_AS_AVG_DECLARED['nir_children']:
+        details.append(f'maxpool(maxPoolAsAvg): nir node types {types} != declared')
+    edges = [[str(a), str(b)] for a, b in g.edges]
+    if edges != MAXPOOL_AS_AVG_DECLARED['nir_edges']:
+        details.append(f'maxpool(maxPoolAsAvg): nir edges {edges} != declared')
+    ref = dump['fixtures']['maxpool'].get('nirMaxpoolAsAvg') or {}
+    if types != ref.get('children'):
+        details.append('maxpool(maxPoolAsAvg): nir node types differ from node dump')
+    if edges != ref.get('edgePairs'):
+        details.append('maxpool(maxPoolAsAvg): nir edges differ from node dump')
+
+    ap = g.nodes['maxpool1']
+    got = {
+        'kernel_size': [int(v) for v in np.asarray(ap.kernel_size).ravel()],
+        'stride': [int(v) for v in np.asarray(ap.stride).ravel()],
+        'padding': [int(v) for v in np.asarray(ap.padding).ravel()],
+    }
+    if got != MAXPOOL_AS_AVG_DECLARED['avgpool']:
+        details.append(f'maxpool(maxPoolAsAvg): AvgPool2d fields {got} != declared {MAXPOOL_AS_AVG_DECLARED["avgpool"]}')
+    if got != ref.get('avgpool'):
+        details.append('maxpool(maxPoolAsAvg): AvgPool2d fields differ from node dump')
+
+    warnings = ref.get('warnings') or []
+    if len(warnings) != 1 or warnings[0].get('code') != MAXPOOL_AS_AVG_DECLARED['warning']['code'] \
+            or warnings[0].get('node') != MAXPOOL_AS_AVG_DECLARED['warning']['node']:
+        details.append(f'maxpool(maxPoolAsAvg): warnings {warnings} != declared single maxpool-as-avg')
+    return details, got
+
+
 def main():
     if not os.path.exists(DUMP):
         print('onnx_ref.json missing; run `node --test` first (it dumps test/output/onnx_ref.json)')
@@ -243,6 +449,37 @@ def main():
     nir_details = compare_nir_layer(dump, failures)
     failures.extend(onnx_details)
     failures.extend(nir_details)
+
+    # BN 折叠对拍（conv_bn）与阴性对照（漏乘 gamma，权重级 + 前向级）
+    bn_details, bn_got, bn_ref, bn_wrong = compare_bn_fold_layer(dump, failures)
+    failures.extend(bn_details)
+    g = nir.read(os.path.join(OUT, 'onnx_converted_conv_bn.nir'))
+    bn_actual = {
+        'conv weight': np.asarray(g.nodes['conv1'].weight),
+        'conv bias': np.asarray(g.nodes['conv1'].bias),
+        'gemm weight': np.asarray(g.nodes['gemm1'].weight),
+        'gemm bias': np.asarray(g.nodes['gemm1'].bias),
+    }
+    for name, wrong_w in bn_wrong.items():
+        d_neg = max_rel_diff(bn_actual[name], wrong_w)
+        if not (d_neg > BN_FOLD_NEGATIVE_MIN):
+            failures.append(f'negative control FAILED: conv_bn {name} without gamma only differs {d_neg:.3e} (must > {BN_FOLD_NEGATIVE_MIN})')
+    # 前向级阴性对照：漏乘 gamma 的错折叠权重直接前向 vs 原模型输出
+    x = bn_input_array((1, 2, 6, 6))
+    fwd_wrong = conv2d_valid_stride1(x, bn_wrong['conv weight'], bn_wrong['conv bias'])
+    fwd_wrong = np.maximum(fwd_wrong, 0.0).reshape(1, -1) @ bn_wrong['gemm weight'].T + bn_wrong['gemm bias']
+    d_fwd_neg = max_rel_diff(fwd_wrong, bn_ref)
+    if not (d_fwd_neg > BN_FOLD_NEGATIVE_MIN):
+        failures.append(f'negative control FAILED: conv_bn forward without gamma only differs {d_fwd_neg:.3e} (must > {BN_FOLD_NEGATIVE_MIN})')
+
+    # maxPoolAsAvg 读回与阴性对照（改错一个 AvgPool2d 字段必须报出差异）
+    mp_details, mp_got = compare_maxpool_layer(dump, failures)
+    failures.extend(mp_details)
+    corrupted3 = json.loads(json.dumps(dump))
+    corrupted3['fixtures']['maxpool']['nirMaxpoolAsAvg']['avgpool']['kernel_size'] = [3, 3]
+    neg3 = compare_maxpool_layer(corrupted3, [])
+    if not any('AvgPool2d fields differ from node dump' in d for d in neg3[0]):
+        failures.append('negative control FAILED: corrupted AvgPool2d field went unnoticed')
 
     # 阴性对照 1：改错一个 checksum，必须报出差异
     corrupted = json.loads(json.dumps(dump))
@@ -265,7 +502,8 @@ def main():
             print(' -', f_)
         return 1
     print('\nALL ONNX CROSS CHECKS PASSED '
-          f'({len(DECLARED)} fixtures: onnx-lib decode vs node dump, nir-lib read-back, 2 negative controls)')
+          f'({len(DECLARED)} fixtures: onnx-lib decode vs node dump, nir-lib read-back, '
+          'bn-fold forward vs original-onnx forward, maxpool-as-avg read-back, 4 negative controls)')
     return 0
 
 
