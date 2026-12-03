@@ -217,14 +217,13 @@ def estimate_activation_scales(onnx_path, X_train, quantile=0.999, batch_size=32
     }
 
 
-def _http_post_json(url, token, payload, timeout=180):
+def _http_post_json(url, payload, timeout=180):
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=data,
         headers={
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
         },
         method="POST",
     )
@@ -294,7 +293,7 @@ def eval_js_engine(nir_path, X_te, steps, dt, input_mode="constant", input_name=
         return {"ok": True, "logits": np.asarray(out["logits"], dtype=np.float32), "elapsed_s": out["elapsed_s"]}
 
 
-def eval_http_backend(server_url, token, backend_name, nir_bytes_b64, input_name, output_name, X_te, steps, dt, input_mode="constant", output_scale=1.0):
+def eval_http_backend(server_url, backend_name, nir_bytes_b64, input_name, output_name, X_te, steps, dt, input_mode="constant", output_scale=1.0):
     t0 = time.time()
     logits = []
     notes = None
@@ -316,7 +315,7 @@ def eval_http_backend(server_url, token, backend_name, nir_bytes_b64, input_name
             "probes": [output_name],
             "timeout_s": 120.0,
         }
-        status, resp = _http_post_json(f"{server_url.rstrip('/')}/run", token, payload)
+        status, resp = _http_post_json(f"{server_url.rstrip('/')}/run", payload)
         if status != 200:
             err = resp.get("error", resp) if isinstance(resp, dict) else resp
             return {"ok": False, "status": status, "error": err}
@@ -361,7 +360,6 @@ def main():
     ap.add_argument("--max-samples", type=int, default=None, help="截断测试样本数（探针/冒烟用）")
     ap.add_argument("--backends", default="js", help="逗号分隔：js,reference,norse,snntorch,sinabs,spikingjelly")
     ap.add_argument("--server-url", default="http://127.0.0.1:8809")
-    ap.add_argument("--token", default=None)
     ap.add_argument("--js-workers", type=int, default=8, help="JS 引擎并行工作进程数")
     ap.add_argument("--output-scale", type=float, default=1.0)
     ap.add_argument("--out", default=None, help="输出 JSON 路径")
@@ -455,9 +453,8 @@ def main():
                 workers=args.js_workers,
             )
         else:
-            assert args.token, f"调用 HTTP 后端 '{b}' 需要 --token"
             r = eval_http_backend(
-                args.server_url, args.token, b, nir_b64,
+                args.server_url, b, nir_b64
                 input_name, output_name, X_te, args.steps, args.dt,
                 input_mode=args.input_mode,
                 output_scale=args.output_scale,

@@ -91,13 +91,13 @@ server/.venv/bin/python server/scripts/eeg/train_eegnet1d.py \
 server/.venv/bin/python server/scripts/eeg/train_spikingjelly.py \
   --npz data/eegmmidb/cache/mi2_S001_S002_S003_S004_S005_S006_S007_S008_S009_S010_S011_S012_S013_S014_S015_S016.npz \
   --split-json data/eegmmidb/models/train_result.json --neuron if --T 16 --dt 1e-3 --tag eegnet1d_sj_if
-# 先另起本机服务（--port 8809 --token <TOKEN>），再调：
+# 先另起本机服务（--port 8809），再调：
 server/.venv/bin/python server/scripts/eeg/nir_rate_eval.py \
   --nir data/eegmmidb/models/eegnet1d_relu_ifrate.nir \
   --npz data/eegmmidb/cache/mi2_S001_S002_S003_S004_S005_S006_S007_S008_S009_S010_S011_S012_S013_S014_S015_S016.npz \
   --split-json data/eegmmidb/models/train_result.json \
   --steps 32 --dt 1.0 --backends js,reference,norse,snntorch,sinabs,spikingjelly \
-  --server-url http://127.0.0.1:8809 --token <TOKEN>
+  --server-url http://127.0.0.1:8809
 
 # 4. 全量 EEGMMIDB 5 折 6 种子评估（支持 --subjects 子集）
 server/.venv/bin/python server/scripts/eeg/eval_eegmmidb_full.py \

@@ -1,14 +1,16 @@
 """CLI 入口：spikevis-server。
 
 用法：
-    uv run spikevis-server [--port 8765] [--token <hex>] [--allow-custom]
+    uv run spikevis-server [--port 8765] [--allow-custom]
                            [--static ../dist]   # 同时托管网页构建产物
+                           [--host 0.0.0.0]     # 容器里用（Dockerfile 已写好）
                            [--backends reference,norse,snntorch,sinabs,lava-dl]
                            [--envs-dir server/envs]  # 独立环境后端的环境根目录
 
-- 只绑 127.0.0.1（本机服务，不给外网）；
-- 令牌：--token 指定，缺省随机生成并打印；
-- 进程纪律：启动即打印自身 PID，停服务只按这个 PID 发信号；
+- 鉴权：没有，和 ComfyUI 一样启动即用——缺省只绑 127.0.0.1，只有本机能访问；
+  要给别的机器用就自己加 --host，并在防火墙/反向代理层做访问控制；
+- 网页由本服务同源托管：托管的 index.html 会被注入一个 meta 标记，界面据此知道
+  “后端可用”并自动连上；静态托管（如 GitHub Pages）没有这个标记，后端功能显示不可用；
 - torch 强制 CPU（服务端把 CUDA_VISIBLE_DEVICES 置空）。
 """
 
@@ -16,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import secrets
 import sys
 
 
@@ -28,14 +29,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--host",
         default="127.0.0.1",
-        help="监听地址（契约固定 127.0.0.1，仅供测试覆盖，勿改）",
+        help="监听地址（缺省 127.0.0.1 仅本机；容器或远程部署用 0.0.0.0）",
     )
     parser.add_argument("--port", type=int, default=8765, help="监听端口（与界面默认连接地址一致）")
-    parser.add_argument(
-        "--token",
-        default=None,
-        help="Bearer 令牌；缺省随机生成并打印到 stdout",
-    )
     parser.add_argument(
         "--allow-custom",
         action="store_true",
@@ -73,15 +69,6 @@ def main(argv=None) -> None:
     if args.device == "cpu":
         os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 
-    if args.host != "127.0.0.1":
-        print(
-            "[spikevis-server] 警告：契约要求只绑 127.0.0.1，"
-            f"当前请求了 {args.host}（继续执行，但属契约偏离）",
-            file=sys.stderr,
-        )
-
-    token = args.token if args.token else secrets.token_hex(32)
-
     enabled = (
         [s.strip() for s in args.backends.split(",") if s.strip()]
         if args.backends
@@ -101,7 +88,6 @@ def main(argv=None) -> None:
     )
 
     from .http import ServerState, create_app
-    from .auth import BearerAuth
 
     static_dir = None
     if args.static:
@@ -110,21 +96,16 @@ def main(argv=None) -> None:
             print(f"[spikevis-server] --static 目录不存在: {static_dir}", file=sys.stderr)
             raise SystemExit(2)
 
-    state = ServerState(auth=BearerAuth(token), allow_custom=args.allow_custom)
+    state = ServerState(allow_custom=args.allow_custom)
     app = create_app(state, static_dir=static_dir)
 
-    print(f"[spikevis-server] token: {token}", flush=True)
     print(
         f"[spikevis-server] listening on http://{args.host}:{args.port} "
         f"(allow_custom={'on' if args.allow_custom else 'off'}, device={args.device})",
         flush=True,
     )
     if static_dir:
-        # 令牌放进 URL 片段：片段不会发给服务器、不进服务器日志；界面启动时自动读取并连接
-        print(
-            f"[spikevis-server] 打开网页: http://{args.host}:{args.port}/spikevis/#token={token}",
-            flush=True,
-        )
+        print(f"[spikevis-server] 打开网页: http://127.0.0.1:{args.port}/spikevis/", flush=True)
 
     import uvicorn
 

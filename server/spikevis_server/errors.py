@@ -2,7 +2,6 @@
 
 状态码约定（冻结契约）：
 - 400 bad-request / bad-input / bad-nir / unknown-backend / unknown-node / custom-unsupported
-- 401 unauthorized（无令牌或令牌错）
 - 403 custom-disabled（未开 --allow-custom 却带 custom）
 - 404 not-found（未知路由）
 - 413 too-large（规模守卫）
@@ -56,10 +55,6 @@ def bad_input(message: str, detail: Any = None) -> APIError:
 
 def bad_nir(message: str, detail: Any = None) -> APIError:
     return APIError(400, "bad-nir", message, detail)
-
-
-def unauthorized(message: str = "缺少或无效的访问令牌") -> APIError:
-    return APIError(401, "unauthorized", message, message_code="error.unauthorized")
 
 
 def custom_disabled() -> APIError:

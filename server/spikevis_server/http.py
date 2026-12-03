@@ -3,7 +3,8 @@
 
 分层：路由、鉴权、请求体解析、错误信封在这里；check/run/export 的纯逻辑
 在 service.py（SimulationService，不碰 Request/Response）。冻结契约要点：
-- 只绑 127.0.0.1；除 /health 外都要 Bearer 令牌；
+- 没有鉴权（同 ComfyUI：启动即用）；网页由本服务同源托管（--static / Docker 镜像），
+  托管的 index.html 注入 SERVICE_META，界面据此判断后端可用并自动连接；
 - 错误统一 {error:{code, message, detail?}}；
 - 同一时刻只跑一个仿真任务（全局锁），其余排队；请求可带 timeout_s
   （排队等待 + 执行到步进级别的软截止，超时返回 503 busy）；
@@ -16,19 +17,17 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Dict, List, Optional
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.middleware import Middleware
-from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from . import __version__
-from .auth import BearerAuth
 from .errors import APIError, bad_request, internal
 from .service import SimulationService
 
@@ -39,9 +38,29 @@ MAX_BODY_BYTES = 512 * 1024 * 1024
 class ServerState:
     """启动时注入的全局状态。"""
 
-    def __init__(self, auth: BearerAuth, allow_custom: bool):
-        self.auth = auth
+    def __init__(self, allow_custom: bool):
         self.allow_custom = allow_custom
+
+
+# 注入托管页 <head> 的标记：界面只认它（不发探测请求，静态托管页控制台保持零报错）
+SERVICE_META = '<meta name="spikevis-service" content="1">'
+
+
+def _make_index_endpoint(static_dir: str):
+    """GET /spikevis/：返回注入了 SERVICE_META 的 index.html（其余静态文件走 Mount）。"""
+    index_path = os.path.join(static_dir, "index.html")
+
+    async def endpoint(request: Request) -> Response:
+        try:
+            with open(index_path, encoding="utf-8") as fh:
+                html = fh.read()
+        except OSError as exc:
+            raise APIError(404, "not-found", f"index.html 读取失败: {exc}") from exc
+        if "<head>" in html:
+            html = html.replace("<head>", "<head>" + SERVICE_META, 1)
+        return Response(html, media_type="text/html")
+
+    return endpoint
 
 
 async def _parse_body(request: Request) -> Dict[str, Any]:
@@ -73,7 +92,6 @@ def _make_capabilities_endpoint(service: SimulationService):
 
     async def endpoint(request: Request) -> JSONResponse:
         state: ServerState = request.app.state.server_state
-        state.auth.check_request(request)
         try:
             return JSONResponse(service.capabilities())
         except APIError as exc:
@@ -93,7 +111,6 @@ def _make_endpoint(service: SimulationService, method_name: str):
 
     async def endpoint(request: Request) -> JSONResponse:
         state: ServerState = request.app.state.server_state
-        state.auth.check_request(request)
         try:
             try:
                 payload = await _parse_body(request)
@@ -114,7 +131,6 @@ def _make_export_endpoint(service: SimulationService, method_name: str,
                           media_type: str, filename: str):
     async def endpoint(request: Request) -> Response:
         state: ServerState = request.app.state.server_state
-        state.auth.check_request(request)
         try:
             try:
                 payload = await _parse_body(request)
@@ -150,32 +166,9 @@ async def method_not_allowed(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
-class PrivateNetworkHeadersMiddleware:
-    """给每个响应补浏览器"公网页面访问本机地址"所需的放行头。
-
-    网页（如线上版 https 页面或 dev server 的源）请求 127.0.0.1 属于跨源 + 访问
-    私有网络：除了普通的 CORS 头，Chrome 的 Private Network Access 还要求预检与
-    实际响应都带 `Access-Control-Allow-Private-Network: true`。鉴权靠 Bearer 令牌
-    （不用 cookie），所以放行任意 Origin 不会扩大权限面。
-    """
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        async def send_wrapper(message):
-            if message["type"] == "http.response.start":
-                headers = list(message.get("headers") or [])
-                headers.append((b"access-control-allow-private-network", b"true"))
-                message["headers"] = headers
-            await send(message)
-
-        await self.app(scope, receive, send_wrapper)
-
-
 def create_app(state: ServerState, static_dir: Optional[str] = None) -> Starlette:
     """static_dir 给定时，同时托管网页构建产物（vite base 固定 /spikevis/）：
-    浏览器直接打开本服务就是同源访问，没有跨源与 https 页面请求本机 http 的问题。"""
+    浏览器直接打开本服务就是同源访问；入口页带 SERVICE_META 标记。"""
     service = SimulationService(allow_custom=state.allow_custom)
     routes: List[Route] = []
     if static_dir:
@@ -201,26 +194,14 @@ def create_app(state: ServerState, static_dir: Optional[str] = None) -> Starlett
         ),
     ]
     if static_dir:
-        routes.append(Mount("/spikevis", app=StaticFiles(directory=static_dir, html=True)))
+        index = _make_index_endpoint(static_dir)
+        routes += [
+            Route("/spikevis/", index, methods=["GET"]),
+            Route("/spikevis/index.html", index, methods=["GET"]),
+            Mount("/spikevis", app=StaticFiles(directory=static_dir, html=True)),
+        ]
     app = Starlette(
         routes=routes,
-        middleware=[
-            # 顺序：列表里靠前的是外层。私有网络放行头必须连 CORS 预检响应也带上，
-            # 所以它包在 CORS 外面；CORS 负责放行浏览器跨源访问本机服务（线上版页面 /
-            # dev server）。令牌鉴权走请求头、不用 cookie，放行任意 Origin 不扩大权限面
-            Middleware(PrivateNetworkHeadersMiddleware),
-            Middleware(
-                CORSMiddleware,
-                allow_origins=["*"],
-                allow_methods=["GET", "POST", "OPTIONS"],
-                allow_headers=["*"],
-                expose_headers=["*"],
-                # 浏览器"公网页面访问本机地址"（Private Network Access）：预检里带
-                # Access-Control-Request-Private-Network 时必须显式放行，否则预检 400
-                allow_private_network=True,
-                max_age=3600,
-            ),
-        ],
         exception_handlers={
             APIError: api_error_handler,
             404: not_found,

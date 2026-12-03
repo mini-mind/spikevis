@@ -1,5 +1,5 @@
 /**
- * 本机仿真服务的 HTTP 客户端（仅 127.0.0.1 的 JSON 服务）。
+ * 仿真服务的 HTTP 客户端（网页与服务同源，无鉴权）。
  *
  * 职责：
  * - 把当前 NIR 文档序列化成 .nir 字节（内部走 getBackend + writeNir，与导出同一管线），
@@ -8,7 +8,6 @@
  *   Float32Array；
  * - 请求超时（AbortController）与错误归类：
  *     网络不通 / 服务未启动      -> code 'offline'
- *     服务返回 401               -> code 'bad-token'
  *     超时                       -> code 'timeout'
  *     服务错误体 {error:{code}}  -> 透传该 code（缺失时 'http'）
  * - 所有失败都以 SimClientError 抛出（code + message），界面按 code 找文案。
@@ -76,16 +75,24 @@ function normalizeBase(baseUrl) {
 }
 
 /**
- * 创建客户端。baseUrl 形如 http://127.0.0.1:8765；token 放 Authorization: Bearer。
+ * 本页是否由仿真服务托管（--static 托管，或 Docker 镜像）：服务在托管的 index.html
+ * 里注入 <meta name="spikevis-service">；静态托管（如 GitHub Pages）没有这个标记。
+ * 只看文档头、不发请求，所以静态页控制台不会出现探测失败。
+ */
+export function isHostedByService() {
+  return document.querySelector('meta[name="spikevis-service"]') !== null
+}
+
+/**
+ * 创建客户端。baseUrl 是页面自己的源；服务没有鉴权（同 ComfyUI）。
  * 返回 { health, capabilities, check, run, exportData }；所有方法失败都抛 SimClientError。
  */
-export function createSimClient({ baseUrl, token } = {}) {
+export function createSimClient({ baseUrl } = {}) {
   const base = normalizeBase(baseUrl);
   if (!base) throw new SimClientError('bad-input', 'baseUrl is empty');
 
   const headers = () => {
     const h = { 'Content-Type': 'application/json' };
-    if (token) h.Authorization = `Bearer ${token}`;
     return h;
   };
 
@@ -114,9 +121,6 @@ export function createSimClient({ baseUrl, token } = {}) {
       clearTimeout(timer);
     }
 
-    if (resp.status === 401) {
-      throw new SimClientError('bad-token', 'unauthorized (check the access token)', 401);
-    }
     if (!resp.ok) {
       // 错误体形态 { error: { code, message[, message_code, message_params] } }：
       // code 透传给界面查文案；message_code/message_params 有则按当前语言渲染

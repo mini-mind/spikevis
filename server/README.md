@@ -1,14 +1,15 @@
 # spikevis-server
 
-本机仿真服务：把浏览器界面发来的 NIR 图交给多个脉冲网络框架真跑，输入输出统一走官方 NIRData。只绑 127.0.0.1，带 Bearer 令牌。
+仿真服务：把浏览器界面发来的 NIR 图交给多个脉冲网络框架真跑，输入输出统一走官方 NIRData。没有鉴权（同 ComfyUI：启动即用，缺省只有本机能访问）；网页只以同源方式使用它（`--static` 托管网页，或仓库根的 Docker 一体镜像）。
 
 ## 安装
 
 ```bash
 cd server
-uv sync --group backends          # 加 norse / snntorch / sinabs 三个可选后端
-# 只装基础（reference 后端仍可用）：uv sync
-# 测试：uv sync --group dev 后跑 .venv/bin/python -m pytest tests
+uv sync                            # 服务 + 全部可选后端 + 解码脚本组 + 测试
+# 测试：.venv/bin/python -m pytest tests
+cd envs/brainpy && uv sync         # 与主环境依赖互斥的两个后端，各自一个环境
+cd ../spinnaker2 && uv sync
 ```
 
 `reference` 后端是纯 numpy 参照实现，随服务自带，永远可用。
@@ -16,27 +17,29 @@ uv sync --group backends          # 加 norse / snntorch / sinabs 三个可选�
 ## 启动
 
 ```bash
-uv run spikevis-server --port 8765
+uv run spikevis-server --port 8765 --static ../dist    # 同源托管网页，推荐
 # 常用参数：
-#   --token <hex>      固定令牌（缺省随机生成并打印）
+#   --host 0.0.0.0     缺省 127.0.0.1 只给本机；Docker 镜像里显式对外监听
+#   --static <dir>     同时托管 pnpm build 的 dist/，打开 http://127.0.0.1:8765/spikevis/
 #   --allow-custom     允许 /run 带 custom 节点模块（默认 403 拒绝）
 #   --backends norse,snntorch   只加载指定后端
 #   --device cpu       执行设备（默认 cpu；服务纪律是不动显卡）
 ```
 
-启动会打印 `PID`、`token`、监听地址。停服务只按打印的 PID 发信号（不要 pkill）。
+一体镜像（网页 + 服务 + 常用后端）：在仓库根 `docker build -t spikevis .`，`docker run --rm -p 8765:8765 spikevis`。要带上 Spyx、jaxsnn、BrainPy、SpiNNaker2 这四个体积大的后端，构建时加 `--build-arg FULL=1`。
+
+启动会打印 `PID`、监听地址。停服务只按打印的 PID 发信号（不要 pkill）。
 
 ## 三个 curl 示例
 
 ```bash
-TOKEN=...   # 从启动日志复制
 
 # 1) 能力表：哪些后端装上了
-curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/capabilities
+curl -s http://127.0.0.1:8765/capabilities
 
 # 2) 检查某张 .nir 图在某后端的支持情况
 python3 -c 'import base64,sys;print(base64.b64encode(open("public/samples/sample.nir","rb").read()).decode())' > /tmp/nir.b64
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+curl -s -X POST -H "Content-Type: application/json" \
   -d "{\"nir\":\"$(cat /tmp/nir.b64)\",\"backend\":\"norse\"}" \
   http://127.0.0.1:8765/check
 
@@ -51,9 +54,9 @@ payload = {"nir": nir_b64, "backend": "reference", "dt": 0.001, "steps": 100,
            "inputs": {"input": base64.b64encode(data.tobytes()).decode()}}
 print(json.dumps(payload))
 PY
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+curl -s -X POST -H "Content-Type: application/json" \
   -d @/tmp/run.json http://127.0.0.1:8765/run | head -c 300
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+curl -s -X POST -H "Content-Type: application/json" \
   -d @/tmp/run.json -o /tmp/run-data.hdf5 http://127.0.0.1:8765/export-data
 python3 -c "import nir; d=nir.read_data('/tmp/run-data.hdf5'); print(list(d.nodes))"
 ```
@@ -68,7 +71,7 @@ python3 -c "import nir; d=nir.read_data('/tmp/run-data.hdf5'); print(list(d.node
 | `/run` | POST | `{nir, backend, dt, steps, inputs, probes?, timeout_s?}` → 逐步仿真记录 + `notes` |
 | `/export-data` | POST | 同 `/run` 请求 → 响应体直接是 NIRData HDF5（`nir.read_data` 可读） |
 
-除 `/health` 外都要 `Authorization: Bearer <token>`；错误统一 `{error:{code,message,detail?}}`。
+接口没有鉴权；错误统一 `{error:{code,message,detail?}}`。
 规模守卫：`steps*总神经元数 > 2e7` → 413 `too-large`。
 并发：同一时刻只跑一个任务，其余按 `timeout_s` 排队，超时 503 `busy`。
 

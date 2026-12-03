@@ -24,7 +24,7 @@ import base64
 import nir
 import numpy as np
 
-from conftest import MemoryClient, TOKEN, nir_file_bytes, SAMPLE_NIR
+from conftest import MemoryClient, nir_file_bytes, SAMPLE_NIR
 
 from spikevis_server.contracts import (
     DISCRETIZATIONS,

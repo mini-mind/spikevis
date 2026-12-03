@@ -1,6 +1,8 @@
 <template>
-  <!-- 主页：顶部品牌区 + 主卡（NIR 编辑器，宽度占满）+ 次级区两张小卡（EEG 标注 / 单元审阅）
-       + 底部规划中格式一行。点击示例按钮 fetch public/samples/ 构造 File 后走统一 openFileAuto。 -->
+  <!-- 主页：只讲一件事。品牌区一句话定位 + 一个主按钮（打开示例模型，进 NIR 编辑器）；
+       下面一行是另外两个神经数据工具的低调入口（点一下带示例进入）；
+       再下是 Docker 提示（页面不是由仿真服务托管时才显示）；
+       底部一排展示用局部截图小图（不可点击、不承载信息，仅作展示）。 -->
   <div class="home-view">
     <div class="home-inner">
       <!-- 品牌区 -->
@@ -10,82 +12,57 @@
         </svg>
         <h1 class="home-title">Spike Vis</h1>
         <p class="home-subtitle">{{ t('home.subtitle') }}</p>
+        <div class="home-cta">
+          <el-button
+            type="primary"
+            size="large"
+            :loading="loadingExt === 'nir'"
+            @click="trySample('nir')"
+          >
+            {{ t('home.openModel') }}
+          </el-button>
+          <el-button
+            size="large"
+            text
+            :loading="loadingExt === 'onnx'"
+            @click="trySample('onnx')"
+          >
+            {{ t('home.tryOnnxSample') }}
+          </el-button>
+        </div>
+        <p class="home-cta-note">{{ t('home.nirDesc') }}</p>
       </div>
 
-      <!-- 主卡：NIR 编辑器（宽度占满） -->
-      <div class="home-primary-card">
-        <div class="home-primary-cover" :style="{ backgroundImage: 'url(' + nirImg + ')' }" />
-        <div class="home-primary-body">
-          <div class="home-primary-head">
-            <h2 class="home-primary-title">{{ t('home.nirTitle') }}</h2>
-          </div>
-          <ul class="home-primary-list">
-            <li>{{ t('home.nirCap1') }}</li>
-            <li>{{ t('home.nirCap2') }}</li>
-            <li>{{ t('home.nirCap3') }}</li>
-          </ul>
-          <div class="home-primary-actions">
-            <el-button
-              type="primary"
-              size="default"
-              :loading="loadingExt === 'nir'"
-              @click="trySample('nir')"
-            >
-              {{ t('home.trySample') }}
-            </el-button>
-            <el-button
-              size="default"
-              :loading="loadingExt === 'onnx'"
-              @click="trySample('onnx')"
-            >
-              {{ t('home.tryOnnxSample') }}
-            </el-button>
-          </div>
-          <div class="home-primary-server">
-            <span class="home-server-label">{{ t('home.localServerLabel') }}</span>
-            <code class="home-server-cmd">uv run spikevis-server</code>
-            <span class="home-server-desc">{{ t('home.localServerDesc') }}</span>
-          </div>
+      <!-- 另外两个工具：低调的一行入口，不与主按钮抢视线 -->
+      <div class="home-more">
+        <span class="home-more-label">{{ t('home.moreTools') }}</span>
+        <button type="button" class="home-more-item" @click="trySample('edf')">
+          <span class="home-more-name">{{ t('home.wfEeg') }}</span>
+          <span class="home-more-desc">{{ t('home.eegDesc') }}</span>
+        </button>
+        <button type="button" class="home-more-item" @click="trySample('nwb')">
+          <span class="home-more-name">{{ t('home.wfNwb') }}</span>
+          <span class="home-more-desc">{{ t('home.nwbDesc') }}</span>
+        </button>
+      </div>
+
+      <!-- Docker 启动提示：页面由仿真服务托管（meta 标记）时不显示 -->
+      <div v-if="!hosted" class="home-server">
+        <span class="home-server-label">{{ t('home.localServerLabel') }}</span>
+        <code class="home-server-cmd">{{ t('sim.installCmd') }}</code>
+        <span class="home-server-desc">{{ t('home.localServerDesc') }}</span>
+      </div>
+
+      <!-- 底部：展示用局部截图一排（装饰性，不可点击；aria-hidden 声明纯展示） -->
+      <div class="home-shots" aria-hidden="true">
+        <div v-for="s in shots" :key="s.id" class="home-shot">
+          <div
+            class="home-shot-img"
+            :style="{ backgroundImage: 'url(' + s.img + ')', backgroundSize: s.size, backgroundPosition: s.pos }"
+          />
+          <div class="home-shot-cap">{{ t(s.capKey) }}</div>
         </div>
       </div>
-
-      <!-- 次级区：两张小卡（EEG 标注 / 单元审阅） -->
-      <div class="home-secondary-section">
-        <div class="home-cards">
-          <div v-for="wf in secondaryWorkflows" :key="wf.id" class="home-card">
-            <div class="home-card-cover" :style="{ backgroundImage: 'url(' + wf.img + ')', backgroundPosition: wf.pos || 'center top' }" />
-            <div class="home-card-body">
-              <div class="home-card-name">{{ t(wf.nameKey) }}</div>
-              <div class="home-card-scene">{{ t(wf.sceneKey) }}</div>
-              <div class="home-card-steps">
-                <template v-for="(stepKey, i) in wf.stepKeys" :key="stepKey">
-                  <span class="home-step">
-                    <i class="home-step-num">{{ i + 1 }}</i>
-                    <span>{{ t(stepKey) }}</span>
-                  </span>
-                  <span v-if="i < wf.stepKeys.length - 1" class="home-step-arrow">→</span>
-                </template>
-              </div>
-              <div class="home-card-out">{{ t(wf.outKey) }}</div>
-              <div v-if="wf.bridgeKey" class="home-card-bridge">{{ t(wf.bridgeKey) }}</div>
-              <div class="home-card-actions">
-                <el-button
-                  type="primary"
-                  size="small"
-                  class="home-card-btn"
-                  :loading="loadingExt === wf.sample"
-                  @click="trySample(wf.sample)"
-                >
-                  {{ t('home.trySample') }}
-                </el-button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 底部：规划中格式 -->
-      <div class="home-planned">{{ t('home.planned') }}</div>
     </div>
   </div>
 </template>
@@ -94,32 +71,18 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { t } from '../../i18n/index.js'
+import { isHostedByService } from '../../io/simClient.js'
 import eegImg from '../../../docs/screenshot-eeg.jpg'
 import nwbImg from '../../../docs/screenshot-nwb.jpg'
 import nirImg from '../../../docs/screenshot-hero.jpg'
 
-// 次级工具卡（EEG 标注 / 单元审阅）；EEG 卡多一句"桥 3"指引（脉冲网络输入样例，
-// 详见文档弹窗 ONNX 导入标签的 EEG 解码示例小节）
-const SECONDARY_WORKFLOWS = [
-  {
-    id: 'eeg',
-    img: eegImg,
-    nameKey: 'home.wfEeg',
-    sceneKey: 'home.wfEegScene',
-    stepKeys: ['home.wfEegS1', 'home.wfEegS2', 'home.wfEegS3', 'home.wfEegS4'],
-    outKey: 'home.wfEegOut',
-    bridgeKey: 'home.wfEegBridge',
-    sample: 'edf',
-  },
-  {
-    id: 'nwb',
-    img: nwbImg,
-    nameKey: 'home.wfNwb',
-    sceneKey: 'home.wfNwbScene',
-    stepKeys: ['home.wfNwbS1', 'home.wfNwbS2', 'home.wfNwbS3', 'home.wfNwbS4'],
-    outKey: 'home.wfNwbOut',
-    sample: 'nwb',
-  },
+// 底部展示用局部截图：不生成新图片文件，用 background-size 放大 + background-position
+// 取局部（size 的百分数 = 截图显示宽相对容器的倍数，pos 为取样窗口的左/上偏移百分比）。
+// 仅作展示，不可点击。
+const SHOTS = [
+  { id: 'nir', img: nirImg, size: '190% auto', pos: '11% 54%', capKey: 'home.shotNir' },
+  { id: 'eeg', img: eegImg, size: '300% auto', pos: '30% 17%', capKey: 'home.shotEeg' },
+  { id: 'nwb', img: nwbImg, size: '220% auto', pos: '37% 14%', capKey: 'home.shotNwb' },
 ]
 
 export default {
@@ -127,11 +90,13 @@ export default {
   emits: ['request-open'],
   setup() {
     const loadingExt = ref(null)
-    return { loadingExt, nirImg }
+    // 页面是否由仿真服务托管（index.html 带 meta 标记即托管）：托管时不显示 Docker 启动提示
+    const hosted = isHostedByService()
+    return { loadingExt, hosted }
   },
   data() {
     return {
-      secondaryWorkflows: SECONDARY_WORKFLOWS,
+      shots: SHOTS,
     }
   },
   methods: {
@@ -203,66 +168,78 @@ export default {
   color: var(--sv-text-secondary);
 }
 
-/* 主卡：NIR 编辑器（宽度占满） */
-.home-primary-card {
-  width: 100%;
-  display: grid;
-  grid-template-columns: minmax(280px, 44%) 1fr;
-  background: var(--sv-bg-panel);
-  border: 1px solid var(--sv-border-strong);
-  border-radius: var(--sv-radius-lg, 10px);
-  overflow: hidden;
-  box-shadow: var(--sv-shadow-panel);
-  margin-bottom: 24px;
-}
-
-.home-primary-cover {
-  min-height: 240px;
-  background-size: cover;
-  background-position: center center;
-  border-right: 1px solid var(--sv-border);
-}
-
-.home-primary-body {
-  padding: 24px 28px;
+/* 主按钮区：一个大的主按钮 + 一个文字按钮 */
+.home-cta {
+  margin-top: 22px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   justify-content: center;
   gap: 14px;
-}
-
-.home-primary-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--sv-text-primary);
-}
-
-.home-primary-list {
-  margin: 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 14px;
-  color: var(--sv-text-regular);
-  line-height: 1.5;
-}
-
-.home-primary-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   flex-wrap: wrap;
 }
 
-.home-primary-server {
+.home-cta-note {
+  margin: 14px 0 0;
+  max-width: 560px;
+  font-size: 13px;
+  color: var(--sv-text-secondary);
+  line-height: 1.6;
+}
+
+/* 另外两个工具：一行低调入口 */
+.home-more {
+  width: 100%;
+  margin-top: 30px;
+  padding-top: 18px;
+  border-top: 1px solid var(--sv-border-weak);
   display: flex;
   align-items: center;
+  justify-content: center;
+  gap: 10px 22px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.home-more-label {
+  color: var(--sv-text-muted, var(--sv-text-secondary));
+}
+
+.home-more-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--sv-radius);
+  background: transparent;
+  color: inherit;
+  font-family: var(--sv-font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.home-more-item:hover {
+  border-color: var(--sv-border);
+  background: var(--sv-bg-panel);
+}
+
+.home-more-name {
+  font-weight: 600;
+  color: var(--sv-text-regular);
+}
+
+.home-more-desc {
+  color: var(--sv-text-secondary);
+}
+
+/* Docker 启动提示（仅未托管时渲染） */
+.home-server {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding-top: 10px;
-  border-top: 1px solid var(--sv-border);
   font-size: 12px;
   color: var(--sv-text-secondary);
 }
@@ -281,123 +258,42 @@ export default {
   color: var(--sv-text-primary);
 }
 
-/* 次级区：两张小卡 */
-.home-secondary-section {
-  width: 100%;
-}
-
-.home-cards {
+/* 底部：展示用局部截图一排（装饰性） */
+.home-shots {
+  margin-top: 32px;
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
 }
 
-.home-card {
-  background: var(--sv-bg-panel);
-  border: 1px solid var(--sv-border);
+.home-shot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.home-shot-img {
+  height: 160px;
   border-radius: var(--sv-radius-lg, 10px);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.home-card-cover {
-  height: 130px;
-  background-size: cover;
-  background-position: center top;
-  border-bottom: 1px solid var(--sv-border);
-}
-
-.home-card-body {
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex: 1;
-}
-
-.home-card-name {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--sv-text-primary);
-}
-
-.home-card-scene {
-  font-size: 13px;
-  color: var(--sv-text-secondary);
-  line-height: 1.5;
-}
-
-.home-card-steps {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--sv-text-regular);
-}
-
-.home-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.home-step-num {
-  font-style: normal;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--sv-bg-input);
   border: 1px solid var(--sv-border);
-  font-size: 11px;
-  color: var(--sv-text-secondary);
+  background-color: var(--sv-bg-panel);
+  background-repeat: no-repeat;
+  user-select: none;
 }
 
-.home-step-arrow {
-  color: var(--sv-text-secondary);
-}
-
-.home-card-out {
-  font-size: 12px;
-  color: var(--sv-text-secondary);
-}
-
-/* "桥 3"指引句（EEG 卡独有）：与 out 同级的小字说明 */
-.home-card-bridge {
-  font-size: 12px;
-  color: var(--sv-accent);
-}
-
-.home-card-actions {
-  margin-top: auto;
-  padding-top: 6px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.home-planned {
-  margin-top: 28px;
+.home-shot-cap {
   font-size: 12px;
   color: var(--sv-text-secondary);
   text-align: center;
 }
 
 @media (max-width: 760px) {
-  .home-primary-card {
+  .home-tools {
     grid-template-columns: 1fr;
   }
-  .home-primary-cover {
-    min-height: 160px;
-    border-right: none;
-    border-bottom: 1px solid var(--sv-border);
-  }
-  .home-cards {
+  .home-shots {
     grid-template-columns: 1fr;
   }
 }

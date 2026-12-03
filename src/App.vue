@@ -25,7 +25,7 @@
         @cancel-local="onTopCancelLocal"
         @run-backends="onTopRunBackends"
         @cancel-backends="onTopCancelBackends"
-        @open-sim-conn="openRightTab('sim')"
+        @open-sim-panel="openRightTab('sim')"
       />
 
       <!-- 主内容区：顶栏 fixed 不占文档流，内容整体让位（top: 48px） -->

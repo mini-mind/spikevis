@@ -11,7 +11,6 @@ import nir
 
 from conftest import (
     SAMPLE_NIR,
-    TOKEN,
     b64_f32,
     f32_b64,
     nir_file_bytes,
@@ -20,37 +19,20 @@ from conftest import (
 
 
 
-# ---------------------------------------------------------------- 鉴权
+# ---------------------------------------------------------------- 健康
 
-def test_health_no_auth(client):
-    r = client.get("/health", auth="none")
+def test_health(client):
+    r = client.get("/health")
     assert r.status == 200
     body = r.json()
     assert body["ok"] is True
     assert isinstance(body["version"], str)
 
 
-def test_no_token_401(client, sample_graph_bytes):
-    r = client.post(
-        "/check", json_payload={"nir": sample_graph_bytes, "backend": "reference"},
-        auth="none",
-    )
-    assert r.status == 401
-    assert r.json()["error"]["code"] == "unauthorized"
-
-
-def test_wrong_token_401(client, sample_graph_bytes):
-    r = client.post(
-        "/check", json_payload={"nir": sample_graph_bytes, "backend": "reference"},
-        auth="wrong",
-    )
-    assert r.status == 401
-    assert r.json()["error"]["code"] == "unauthorized"
-
-
-def test_malformed_auth_header_401(client):
-    r = client.get("/capabilities", auth="raw:Token abc")
-    assert r.status == 401
+def test_no_auth_required(client, sample_graph_bytes):
+    """没有令牌这一层：匿名请求照常服务（同 ComfyUI）。"""
+    r = client.post("/check", json_payload={"nir": sample_graph_bytes, "backend": "reference"})
+    assert r.status == 200
 
 
 # ---------------------------------------------------------------- capabilities

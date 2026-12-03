@@ -1,0 +1,21 @@
+# 构建镜像只需要：package.json、pnpm-lock.yaml、index.html、vite.config.js、src/、public/、
+# docs/ 里的截图、server/ 下的 pyproject、uv.lock、envs 清单与 spikevis_server 包
+*
+!package.json
+!pnpm-lock.yaml
+!index.html
+!vite.config.js
+!src/
+!public/
+!docs/
+!server/
+**/node_modules
+**/__pycache__
+**/.venv
+**/*.egg-info
+server/tests
+server/scripts
+server/data
+server/results
+docs/dev
+**/.DS_Store

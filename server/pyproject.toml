@@ -36,8 +36,12 @@ backends = [
     "spikingjelly>=2.1.0",
     "rockpool>=3.1.0",
     "nengo>=4.1.0",
-    "spyx>=0.1.20",
     "brian2>=2.9.0",
+]
+# 基于 JAX 的两个后端：单独一组，JAX 本身约 400MB。开发环境默认装上；
+# Docker 缺省镜像不带（与 envs/ 下 brainpy、SpiNNaker2 两个独立环境一起，要用 FULL=1 构建）
+jax-backends = [
+    "spyx>=0.1.20",
     "jaxsnn>=0.3.0",
 ]
 decoding = [
@@ -54,7 +58,7 @@ dev = [
 [tool.uv]
 package = true
 # 默认就装上后端与解码组：否则每次 uv add/remove 之后的自动同步会把不在默认组里的包卸掉
-default-groups = ["backends", "decoding", "dev"]
+default-groups = ["backends", "jax-backends", "decoding", "dev"]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu128" }]

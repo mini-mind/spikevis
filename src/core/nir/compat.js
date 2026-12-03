@@ -38,6 +38,15 @@
  *   - 没有接成的目标只剩 lava-dl（上游归档、带 NIR 导入的库属 lava-dl）与
  *     hxtorch（需专有编译工具链），measuredNote 逐项写明原因。
  *
+ * 实测第四轮（2026-12-02，数据源换成 src/core/nir/backendMatrix.json：由
+ * server/scripts/dump_backend_matrix.py 对 16 种节点类型各构造最小图、逐后端
+ * 调 check() 实测生成，并有 server/tests/test_backend_matrix.py 防过时）：
+ *   - 语义对齐完成后的复测只改过时的 conditions/diff 文案（snntorch 固定步长
+ *     1e-4、sinabs v_leak==0 / r==1、rockpool 参数须为标量、spikingjelly 的
+ *     r/w_in/v_leak 约束均已在适配层移除；spyx 的官方换算 bug 已由适配层替换）；
+ *   - read 集合维持保守口径未动（spyx 的 Linear/Affine/Conv2d/SumPool2d/LI
+ *     实测已可用，待下一轮刷新 read；连上服务时 live check 按实测覆盖）。
+ *
  * 字段约定：读不到/页面未给出的字段写 null，并在 notes 里写明（不猜）。
  */
 
@@ -69,8 +78,8 @@ export const NIR_TARGETS = [
     write: ['Conv2d', 'Flatten', 'Affine', 'Linear', 'CubaLIF', 'LIF', 'AvgPool2d'],
     measured: {
       version: '1.0.0',
-      conditions: { CubaLIF: '要求 r == tau_mem / 1e-4，且框架按固定步长 1e-4 离散化' },
-      diff: '导入按固定步长 1e-4 离散化，与请求步长不一致时时间轴不可直接对比',
+      conditions: { CubaLIF: '要求 dt <= tau_mem 且 dt <= tau_syn（离散系数须在 [0, 1] 内）；r、w_in、v_leak 任意——对齐前实测的固定步长 1e-4 与 r == tau_mem/1e-4 约束已随语义对齐移除' },
+      diff: '按请求 dt 显式欧拉离散（beta = 1 − dt/tau），已与 NIR 语义对齐，膜电位以 NIR 原单位上报；2026-12-02 复测：对齐前实测的固定步长 1e-4 离散与 r == tau_mem/1e-4 参数约束已不存在',
     },
     source: 'https://neuroir.org/docs/examples/snntorch/nir-conversion/',
     checkedAt: CHECKED_AT,
@@ -95,7 +104,10 @@ export const NIR_TARGETS = [
     write: ['Conv1d', 'Conv2d', 'Flatten', 'Affine', 'IF', 'LI', 'LIF', 'SumPool2d'],
     measured: {
       version: '2.0.3',
-      conditions: { LIF: '要求 v_leak == 0；神经元不含步长，tau 按"步"计', LI: '要求 v_leak == 0 且 r == 1' },
+      conditions: {
+        LIF: '要求 tau > 0（tau 按请求 dt 换算成步数 tau/dt）；v_leak、r、v_reset 任意——对齐前实测的 v_leak == 0 与"tau 按步计"旧口径已随语义对齐移除',
+        LI: '要求 tau > 0（tau 按请求 dt 换算成步数 tau/dt）；v_leak 与 r 任意——对齐前实测的 v_leak == 0 且 r == 1 约束已随语义对齐移除',
+      },
       diff: '文档未列 Linear（实测确实不支持）',
     },
     source: 'https://neuroir.org/docs/examples/sinabs/nir-conversion/',
@@ -111,8 +123,8 @@ export const NIR_TARGETS = [
     write: ['Affine', 'Linear', 'CubaLIF', 'LI', 'LIF'],
     measured: {
       version: '3.1.0',
-      conditions: { CubaLIF: '要求参数为标量；逐神经元数组参数会让官方转换报错' },
-      diff: '精确指数衰减但输入项不乘 (1 − exp(−dt/τ))，与参考引擎差一个输入缩放；发放判定 ≥（非严格大于）、减法复位、一步可发多个脉冲；卷积/池化/Flatten/Scale/Threshold/Delay/I/IF/CubaLI 官方映射未实现；文档列的 LI 实测不可用（tau 被截成整数，输出恒 0）',
+      conditions: { CubaLIF: '要求 tau_mem/tau_syn > 0（适配层补偿突触输入衰减）；v_leak、r、w_in 任意，逐神经元数组参数可用——对齐前实测的"参数须为标量"约束已随语义对齐移除' },
+      diff: '由本机对齐适配接入（rockpool 自家的 LIFNeuronTorch / LIFTorch / LinearTorch 计算神经元）：精确指数解、输入乘 (1 − exp(−dt/τ))，发放判定严格大于（每步至多 1 脉冲）、硬复位到 v_reset，均按 NIR 语义对齐；卷积/池化/Flatten/Scale/Threshold/Delay/I/IF/CubaLI 不在适配类型内；文档列的 LI 实测不可用（不在适配类型内；对齐前官方转换的"tau 被截成整数致输出恒 0"已由适配层替换）',
     },
     source: 'https://neuroir.org/docs/examples/rockpool/nir-conversion/',
     checkedAt: CHECKED_AT,
@@ -166,7 +178,7 @@ export const NIR_TARGETS = [
     measured: {
       version: '0.1.20',
       conditions: {},
-      diff: '按欧拉折算离散（beta = 1 − dt/τ）且权重乘 dt/tau_syn、忽略 r 与 v_leak，与参考引擎的精确解有系统差；只接线性链（每节点 1 入 1 出，分支/扇入不支持）；官方参数换算 bug：Linear/Affine/Conv2d 后面不是 CubaLIF 时整图导入必崩（UnboundLocalError）',
+      diff: '由本机对齐适配接入（spyx.nn LIF/IF/LI/CuBaLIF，jax/haiku）：按欧拉折算离散（beta = 1 − dt/τ），r、v_leak、v_reset、单脉冲严格大于、硬复位均按 NIR 语义对齐（官方换算"权重乘 dt/tau_syn、忽略 r 与 v_leak"以及 Linear/Affine/Conv2d 后面不是 CubaLIF 时必崩的 UnboundLocalError 已由适配层替换）；只接单输入单输出线性链（分支/扇入/回边不支持）；read 集合保留对齐前实测的保守口径，2026-12-02 复测（backendMatrix.json）：Linear/Affine/Conv2d/SumPool2d/LI 在线性链内可用',
     },
     source: 'https://neuroir.org/docs/examples/spyx/conversion/',
     checkedAt: CHECKED_AT,
@@ -211,11 +223,11 @@ export const NIR_TARGETS = [
     measured: {
       version: '2.1.0',
       conditions: {
-        LIF: '要求 tau/dt>1 且全库均匀；r==1 或 r==tau/dt；v_leak==v_reset',
-        IF: '要求 r == 1/dt',
-        CubaLIF: '要求 tau>=dt、r==tau_mem/dt、w_in==tau_syn/dt、v_leak==0、参数全库均匀',
+        LIF: '要求 tau/dt > 1 且 tau、v_threshold、v_reset 全库均匀；r 与 v_leak 任意——对齐前实测的 r==1 或 r==tau/dt、v_leak==v_reset 约束已随语义对齐移除',
+        IF: '要求 v_threshold 与 v_reset 全库均匀；r 与 dt 任意——对齐前实测的 r == 1/dt 约束已随语义对齐移除',
+        CubaLIF: '要求 tau_syn 与 tau_mem >= dt，且各自与 v_threshold、v_reset 全库均匀；r、w_in、v_leak 任意——对齐前实测的 r==tau_mem/dt、w_in==tau_syn/dt、v_leak==0 约束已随语义对齐移除',
       },
-      diff: '按欧拉折算离散（每步 decay = 1 − dt/τ），与参考引擎的精确指数解有系统差（实测膜电位最大相对差约 2.5e-2、脉冲数相同）；官方映射的参数约束不满足时该节点拒绝转换',
+      diff: '按欧拉折算离散（每步 decay = 1 − dt/τ），与参考引擎的精确指数解有系统差（实测膜电位最大相对差约 2.5e-2、脉冲数相同）；对齐适配的参数约束不满足时该节点拒绝转换',
     },
     source: null, // NIR 官方支持表未收录该框架
     notes: '官方入口 spikingjelly.activation_based.nir_exchange.import_from_nir（2.x 起从 nir 子包改为 nir_exchange，需可选依赖 spikingjelly[nir]）；支持节点按本机逐节点实测填写',

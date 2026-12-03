@@ -2983,14 +2983,12 @@ dependencies = [
 [package.dev-dependencies]
 backends = [
     { name = "brian2" },
-    { name = "jaxsnn" },
     { name = "nengo" },
     { name = "norse" },
     { name = "rockpool" },
     { name = "sinabs" },
     { name = "snntorch" },
     { name = "spikingjelly" },
-    { name = "spyx" },
 ]
 decoding = [
     { name = "braindecode" },
@@ -3001,6 +2999,10 @@ decoding = [
 dev = [
     { name = "pynwb" },
     { name = "pytest" },
+]
+jax-backends = [
+    { name = "jaxsnn" },
+    { name = "spyx" },
 ]
 
 [package.metadata]
@@ -3016,14 +3018,12 @@ requires-dist = [
 [package.metadata.requires-dev]
 backends = [
     { name = "brian2", specifier = ">=2.9.0" },
-    { name = "jaxsnn", specifier = ">=0.3.0" },
     { name = "nengo", specifier = ">=4.1.0" },
     { name = "norse" },
     { name = "rockpool", specifier = ">=3.1.0" },
     { name = "sinabs" },
     { name = "snntorch" },
     { name = "spikingjelly", specifier = ">=2.1.0" },
-    { name = "spyx", specifier = ">=0.1.20" },
 ]
 decoding = [
     { name = "braindecode", specifier = ">=2.0.0" },
@@ -3034,6 +3034,10 @@ decoding = [
 dev = [
     { name = "pynwb", specifier = ">=4.2.0" },
     { name = "pytest", specifier = ">=8" },
+]
+jax-backends = [
+    { name = "jaxsnn", specifier = ">=0.3.0" },
+    { name = "spyx", specifier = ">=0.1.20" },
 ]
 
 [[package]]

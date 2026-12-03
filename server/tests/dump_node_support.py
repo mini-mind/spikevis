@@ -17,8 +17,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import nir
 
-from conftest import MemoryClient, TOKEN
-from spikevis_server.auth import BearerAuth
+from conftest import MemoryClient
 from spikevis_server.backends.registry import SPECS, load_backends
 from spikevis_server.http import ServerState, create_app
 
@@ -39,7 +38,7 @@ def graph_b64(graph) -> str:
 
 def main():
     load_backends(None)
-    client = MemoryClient(create_app(ServerState(BearerAuth(TOKEN), False)))
+    client = MemoryClient(create_app(ServerState(False)))
     results = {}
     lines = [
         "# 逐节点 /check 实测（兼容性校正数据）",

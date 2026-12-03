@@ -123,7 +123,7 @@
       </template>
     </div>
 
-    <!-- 服务未连接时的内联提示条（非弹窗）：在编辑器线、未连本机服务且有文档或用户点了禁用态按钮时展示 -->
+    <!-- 服务未连接时的内联提示条（非弹窗）：在编辑器线、访客点了后端运行按钮时展示 -->
     <div
       v-if="showOfflineBar"
       class="tb-offline-strip"
@@ -135,8 +135,8 @@
       <button type="button" class="tb-offline-action" @click="copyOfflineCmd">
         {{ cmdCopied ? t('shell.cmdCopied') : t('shell.copyCmd') }}
       </button>
-      <button type="button" class="tb-offline-action is-link" @click="$emit('open-sim-conn')">
-        {{ t('shell.openSimConn') }}
+      <button type="button" class="tb-offline-action is-link" @click="$emit('open-sim-panel')">
+        {{ t('shell.openSimPanel') }}
       </button>
       <button type="button" class="tb-offline-close" :title="t('common.close')" @click="offlineDismissed = true">
         <X :size="13" :stroke-width="2" />
@@ -214,7 +214,7 @@ export default {
     'cancel-local',
     'run-backends',
     'cancel-backends',
-    'open-sim-conn',
+    'open-sim-panel',
   ],
   data() {
     return {
@@ -268,8 +268,8 @@ export default {
     showOfflineBar() {
       if (this.route !== ROUTE_EDITOR) return false
       if (this.simOnline || this.simStatus === 'online' || this.simStatus === 'connecting') return false
-      if (this.offlineForced) return true
-      return this.hasDoc && !this.offlineDismissed
+      // 没有服务时本页运行照常可用，所以不主动弹条；只在访客点了后端按钮后出现
+      return this.offlineForced && !this.offlineDismissed
     },
   },
   methods: {

@@ -6,7 +6,7 @@
 
 ![NIR 编辑器与仿真面板：后端清单、运行控件、跨后端对比](docs/screenshot-hero.jpg)
 
-在线版：https://mini-mind.github.io/spikevis/
+在线版（可在本页查看、编辑与仿真；多框架对比需要 Docker 镜像）：https://mini-mind.github.io/spikevis/
 
 ## 为什么做这个
 
@@ -42,7 +42,26 @@ NIR 只定义网络的结构和参数，不定义运行时行为。各框架有�
 
 把步长减半到 0.5 ms，所有后端的首步膜电位减半、首次发放时间翻倍；任何后端丢掉输入电阻项，对齐测试都会失败。
 
-未接入：Lava 与 Lava-DL（无官方 NIR 入口，上游已归档）、hxtorch（需要专有工具链）。jaxsnn 与 SpiNNaker2 只接受受限的图结构（同质层 / 二值输入），兼容性检查会按模型如实报告。
+完整的支持总表（哪个后端接受哪类节点、以什么方式接入），由 [server/scripts/dump_backend_matrix.py](server/scripts/dump_backend_matrix.py) 实测生成：
+
+| 后端 | 接入 | 离散 | LIF | LI | IF | I | CubaLIF | CubaLI | Lin | Aff | C1d | C2d | AvgP | SumP | Flat | Scale | Thr | Dly | 限制说明 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Reference | 自写映射 | 精确指数解 | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 纯 numpy 参照实现，语义与冻结约定一致。 |
+| Norse | 官方接入 | 显式欧拉 | Y | – | Y | – | Y | – | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | norse 神经元适配（LIFBoxCell / IAFCell / LIBoxCell），按请求 dt 与 NIR 语义对齐，显式欧拉离散化。 |
+| snnTorch | 官方接入 | 显式欧拉 | Y | – | Y | – | Y | – | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | snnTorch 神经元适配（Leaky / Synaptic），按请求 dt 与 NIR 语义对齐，显式欧拉离散化，膜电位以 NIR 原单位上报。 |
+| Sinabs | 官方接入 | 精确指数解 | Y | Y | Y | – | – | – | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | sinabs 神经元适配（LIF / IAF / ExpLeak），按请求 dt 换算 tau=tau/dt 与单脉冲硬复位对齐，精确指数解离散化。 |
+| SpikingJelly | 官方接入 | 显式欧拉 | Y | – | Y | – | Y | – | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | spikingjelly 神经元适配（LIFNode / IFNode / CUBALIFNode），按请求 dt 与 NIR 语义对齐，显式欧拉（Euler）离散化（每步 decay = 1 - dt/tau）；tau/v_threshold/v_reset 须全库均匀且 tau > dt。 |
+| Lava-DL | 占位 | — | – | – | – | – | – | – | – | – | – | – | – | – | – | – | – | – | lava-dl 已归档（上游停止维护），官方无稳定 NIR 导入入口；装了也只是列出。（未安装） |
+| Lava | 占位 | — | – | – | – | – | – | – | – | – | – | – | – | – | – | – | – | – | lava-nc 0.10.0 无官方 NIR 导入入口（整包无 nir 引用，lava.lib 不存在——那是已归档的 lava-dl 的命名空间），按约定不写映射后端，只列条目说明原因。（未安装） |
+| Brian2 | 自写映射 | 显式欧拉 | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Brian2 按自己的数值积分方法（显式固定 euler；2.9 的自动选择对线性方程是 exact）与请求 dt 离散，与参照的精确解不同，差异如实保留；回边一步延迟；无状态节点走 numpy 路由；net.run 每步每波次有固定开销，适合神经元数 ≤ 数千、步数 ≤ 数百的图。 |
+| Rockpool | 官方接入 | 精确指数解 | Y | – | – | – | Y | – | Y | Y | – | – | – | – | – | – | – | – | rockpool 神经元适配（LIFNeuronTorch / LIFTorch / LinearTorch），按请求 dt 与 NIR 语义对齐（输入缩放、v_leak、单脉冲严格大于、硬复位到 v_reset），精确指数解离散化。 |
+| Nengo | 自写映射 | 精确指数解 | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 自研 NIR 适配：神经元按 NIR 方程写成 nengo NeuronType 子类，用 Nengo 内置 LIF 同款的精确指数解离散化（含子步发放时刻记账，tau_ref=0），由 nengo.Simulator 按请求 dt 推进；LIF 复位到 v_reset（NIR）而非内置的归一化 0；Cuba 系融合 Lowpass(tau_syn) 同款离散；无状态节点走 numpy 路由；全程 CPU，适合神经元 ≤ 数千、步数 ≤ 数百。 |
+| Spyx | 官方接入 | 显式欧拉 | Y | Y | Y | – | Y | – | Y | Y | – | Y | – | Y | Y | – | – | – | spyx 神经元适配（spyx.nn.LIF / IF / LI / CuBaLIF，jax/haiku），按请求 dt 与 NIR 语义对齐（r、v_leak、v_reset、单脉冲严格大于、硬复位），显式欧拉离散化；仅支持单输入线性链。 |
+| BrainPy | 独立环境 | 显式欧拉 | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | BrainPy 按自己的积分器离散（bp.odeint 显式固定 euler；2.9 默认即 euler），与参照的精确指数解有 O(dt) 框架差（首步 0.075 vs 0.0732，dt 减半差减半），差异如实保留；输入 x 按步内恒定电流直喂方程；回边一步延迟；无状态节点走 numpy 路由；经独立环境子进程执行，首次启动约 2s。 |
+| SpiNNaker2 | 独立环境 | 硬件定点 | Y* | – | Y* | – | Y* | – | Y* | Y* | – | Y* | – | Y* | Y* | – | – | – | SpiNNaker2 芯片语义（定点权重 floor 量化、超 127 截断、输入仅收脉冲按 >0 折算、硬复位到 v_reset、指数积分 alpha=exp(-dt/tau)）；本机无 s2-sim2 C 仿真器，默认用官方 Brian2 回退仿真器（spinnaker2.brian2_sim）执行，allow_brian2_fallback=False 可关。 部分节点 check 异常：CubaLI: APIError: .nir 解析失败: AssertionError: （本环境 nir 1.0.4 不认识的节点类型: ['CubaLI']） |
+| jaxsnn | 官方接入 | 事件驱动 | – | – | – | – | Y* | – | Y* | – | – | – | – | – | – | – | – | – | jaxsnn 事件驱动适配（jaxsnn.event.from_nir，事件间精确指数解）：已修正官方 tau 单位换算（按 NIR 秒生效）与权重转置；只支持同质 Input/Linear/CubaLIF （r=1、w_in=1、tau_mem/tau_syn ∈ {1,2}）；输入仅收脉冲、膜电位不可观测。 |
+
+Y = 支持，Y* = 支持但带条件，– = 不支持。hxtorch 未接入（需要厂商的专有工具链）。数据由 server/scripts/dump_backend_matrix.py 对每种节点类型构造最小图、逐后端调 check() 实测生成。
 
 ## EEG 解码基准
 
@@ -58,23 +77,17 @@ NIR 只定义网络的结构和参数，不定义运行时行为。各框架有�
 
 ## 快速上手
 
-编辑、ONNX 导入和参考仿真在浏览器里直接可用，不需要安装。要跑真实框架：
+网页、仿真服务和全部可运行的后端打在同一个 Docker 镜像里：
 
-1. 安装服务（需要 [uv](https://docs.astral.sh/uv/)）：
-   ```bash
-   cd server && uv sync                      # 主环境：服务与多数后端
-   cd server/envs/brainpy && uv sync         # BrainPy（它的 jax 版本与主环境互斥）
-   cd server/envs/spinnaker2 && uv sync      # SpiNNaker2（上游钉了旧版 nir）
-   ```
-2. 构建网页并让服务一并托管（同源，令牌自动带入）：
-   ```bash
-   pnpm build                                 # 仓库根目录，产出 dist/
-   cd server && uv run spikevis-server --static ../dist
-   ```
-   终端会打印带令牌的地址，形如 `http://127.0.0.1:8765/spikevis/#token=…`。
-3. 打开该地址，载入 `.nir`，点“仿真”，选后端并运行。对比表列出每个后端相对本页参照的逐节点偏差。
+```bash
+git clone https://github.com/mini-mind/spikevis && cd spikevis
+docker build -t spikevis .
+docker run --rm -p 8765:8765 spikevis
+```
 
-不带 `--static` 时，运行 `uv run spikevis-server`，把令牌粘贴到在线版的仿真面板里。
+浏览器打开 `http://127.0.0.1:8765/spikevis/` 即可，没有令牌，不用配置；网页自动连上同一容器里的服务：载入 `.nir`，点“在所选后端运行”，选后端。对比表列出每个后端相对本页参照的逐节点偏差。
+
+想从源码运行：`pnpm build`，然后 `cd server && uv sync && uv run spikevis-server --static ../dist`。
 
 ## 附带工具
 

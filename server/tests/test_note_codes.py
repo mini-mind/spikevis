@@ -6,7 +6,7 @@
   返回 note_code / note_params，且与旧键 notes 并存；
 - /check 对含不支持节点的图，unsupported 条目带 reason_code；
   通用 torch 回退说明条目走 code（note_codes）；
-- 服务错误（unknown backend / 401）在错误信封里带 message_code。
+- 服务错误（unknown backend 等）在错误信封里带 message_code。
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def _graph_b64(g) -> str:
 
 
 def _installed_names(client) -> set:
-    caps = client.get("/capabilities", auth="valid")
+    caps = client.get("/capabilities")
     assert caps.status == 200
     return {
         b["name"] for b in caps.json()["backends"] if b.get("installed")
@@ -186,14 +186,3 @@ def test_unknown_backend_error_message_code(client, sample_graph_bytes):
     assert err.get("message_params", {}).get("name") == "no-such-backend"
     # 原文保留（CLI / 日志用）
     assert "no-such-backend" in err["message"]
-
-
-def test_unauthorized_error_message_code(client, sample_graph_bytes):
-    r = client.post(
-        "/check",
-        json_payload={"nir": sample_graph_bytes, "backend": "reference"},
-        auth="wrong",
-    )
-    assert r.status == 401
-    err = r.json()["error"]
-    assert err.get("message_code") == "error.unauthorized"

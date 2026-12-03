@@ -16,19 +16,17 @@ import urllib.request
 
 import pytest
 
-from conftest import SAMPLE_NIR, TOKEN, free_port, nir_file_bytes, sample_run_payload
+from conftest import SAMPLE_NIR, free_port, nir_file_bytes, sample_run_payload
 
 PYTHON = "/home/ravin/projects/spikevis/server/.venv/bin/python"
 
 
-def _http(method: str, url: str, payload=None, token: str = None, timeout: float = 5.0):
+def _http(method: str, url: str, payload=None, timeout: float = 5.0):
     data = None
     headers = {}
     if payload is not None:
         data = json.dumps(payload).encode()
         headers["Content-Type"] = "application/json"
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -62,7 +60,6 @@ def test_real_server_lifecycle(tmp_path):
             [
                 PYTHON, "-m", "spikevis_server",
                 "--port", str(port),
-                "--token", TOKEN,
             ],
             cwd="/home/ravin/projects/spikevis/server",
             env=env,
@@ -75,12 +72,9 @@ def test_real_server_lifecycle(tmp_path):
         health = _wait_health(port)
         assert health["ok"] is True
 
-        # 无令牌 401
-        status, _ = _http("GET", f"http://127.0.0.1:{port}/capabilities")
-        assert status == 401
-        # 带令牌 200，capabilities 里有 reference
+        # 没有令牌这一层：匿名直接 200，capabilities 里有 reference
         status, body = _http(
-            "GET", f"http://127.0.0.1:{port}/capabilities", token=TOKEN
+            "GET", f"http://127.0.0.1:{port}/capabilities"
         )
         assert status == 200
         caps = json.loads(body)
@@ -95,7 +89,7 @@ def test_real_server_lifecycle(tmp_path):
         # 一次真实的 /run（reference 后端）
         payload = sample_run_payload(nir_file_bytes(SAMPLE_NIR), "reference", steps=10)
         status, body = _http(
-            "POST", f"http://127.0.0.1:{port}/run", payload=payload, token=TOKEN,
+            "POST", f"http://127.0.0.1:{port}/run", payload=payload,
             timeout=30.0,
         )
         assert status == 200
@@ -115,7 +109,6 @@ def test_real_server_lifecycle(tmp_path):
             except ProcessLookupError:
                 pass
             proc.wait(timeout=10)
-    # 日志里应有 PID 与 token 打印
+    # 日志里应有 PID 打印
     log_text = log_path.read_text(errors="replace")
     assert f"PID {pid}" in log_text
-    assert "token:" in log_text

@@ -183,16 +183,6 @@ def test_export_nwb_default_probes_no_units_400(client, sample_graph_bytes):
 
 # ---------------------------------------------------------------- 错误路径
 
-def test_export_nwb_bad_token_401(client, sample_graph_bytes):
-    payload = _const_payload(sample_graph_bytes)
-    r = client.post("/export-nwb", json_payload=payload, auth="none")
-    assert r.status == 401
-    assert r.json()["error"]["code"] == "unauthorized"
-    r = client.post("/export-nwb", json_payload=payload, auth="wrong")
-    assert r.status == 401
-    assert r.json()["error"]["code"] == "unauthorized"
-
-
 def test_export_nwb_unrunnable_node_400_with_code(client):
     """/export-nwb 的节点级 400：节点跑不动（LIF tau<=0，参数不被支持）→ 400 且带 code。
 

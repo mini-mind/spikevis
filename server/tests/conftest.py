@@ -28,7 +28,6 @@ sys.path.insert(0, os.path.abspath(SERVER_PKG_DIR))
 SAMPLE_NIR = "/home/ravin/projects/spikevis/public/samples/sample.nir"
 CUBA_CONV_NIR = "/home/ravin/projects/spikevis/test/output/sim/cuba_conv.nir"
 
-TOKEN = "test-token-0123456789abcdef"
 
 
 # ---------------------------------------------------------------- 编解码工具
@@ -90,11 +89,10 @@ class ASGIResponse:
 class MemoryClient:
     """最小 ASGI 驱动器：与 starlette TestClient 同语义（内存内，不开端口）。"""
 
-    def __init__(self, app, token: str = TOKEN):
+    def __init__(self, app):
         self.app = app
-        self.token = token
 
-    def request(self, method: str, path: str, json_payload=None, auth: str = "valid"):
+    def request(self, method: str, path: str, json_payload=None):
         import asyncio
 
         headers = [(b"host", b"testserver")]
@@ -102,15 +100,6 @@ class MemoryClient:
         if json_payload is not None:
             body = json.dumps(json_payload).encode("utf-8")
             headers.append((b"content-type", b"application/json"))
-        if auth == "valid":
-            headers.append((b"authorization", f"Bearer {self.token}".encode()))
-        elif auth == "none":
-            pass
-        elif auth == "wrong":
-            headers.append((b"authorization", b"Bearer wrong-token"))
-        elif auth.startswith("raw:"):
-            headers.append((b"authorization", auth[4:].encode()))
-
         scope = {
             "type": "http",
             "asgi": {"version": "3.0", "spec_version": "2.3"},
@@ -166,20 +155,18 @@ def sample_graph_bytes() -> str:
 def client():
     """默认配置的内存客户端（不开 custom）。"""
     from spikevis_server.app import ServerState, create_app
-    from spikevis_server.auth import BearerAuth
     from spikevis_server.backends import load_default_backends
 
     load_default_backends(None)  # 装到注册表里；缺依赖的后端会打印并跳过
-    state = ServerState(auth=BearerAuth(TOKEN), allow_custom=False)
+    state = ServerState(allow_custom=False)
     return MemoryClient(create_app(state))
 
 
 @pytest.fixture()
 def client_custom():
     from spikevis_server.app import ServerState, create_app
-    from spikevis_server.auth import BearerAuth
 
-    state = ServerState(auth=BearerAuth(TOKEN), allow_custom=True)
+    state = ServerState(allow_custom=True)
     return MemoryClient(create_app(state))
 
 

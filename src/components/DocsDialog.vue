@@ -10,7 +10,7 @@
     :before-close="handleClose"
   >
     <el-tabs v-model="activeTab" class="docs-tabs">
-      <!-- ① 快速上手：三条工作流程走查（与主页三张卡同口径）/ 自动路由 / 隐私
+      <!-- ① 快速上手：三条工作流程走查（对应主页工具区的三个工具入口）/ 自动路由 / 隐私
            + 三线快捷键总表 -->
       <el-tab-pane name="quick" :label="t('docs.tabQuick')">
         <h4>{{ t('docs.flowsTitle') }}</h4>
@@ -87,8 +87,49 @@
         <p class="docs-note">{{ t('docs.eegDecodeSemantics') }}</p>
       </el-tab-pane>
 
-      <!-- ⑥ 仿真与后端：本页仿真语义约定 / 刺激与探针 / 本机服务三步 / 后端现状与跨后端对比声明 -->
+      <!-- ⑥ 仿真与后端：后端支持总表（backendMatrix.json 单一数据源）/
+           本页仿真语义约定 / 刺激与探针 / 本机服务三步 / 后端现状与跨后端对比声明 -->
       <el-tab-pane name="sim" :label="t('docs.tabSim')">
+        <h4>{{ t('docs.matrixTitle') }}</h4>
+        <p class="docs-note">{{ t('docs.matrixIntro') }}</p>
+        <div class="matrix-scroll">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th class="m-backend">{{ t('docs.matrixColBackend') }}</th>
+                <th>{{ t('docs.matrixColInt') }}</th>
+                <th>{{ t('docs.matrixColDisc') }}</th>
+                <th v-for="nt in matrix.nodeTypes" :key="nt" class="m-node" :title="nt">
+                  {{ nodeShort(nt) }}
+                </th>
+                <th class="m-notes">{{ t('docs.matrixColNotes') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in matrix.backends" :key="row.name"
+                  :class="{ 'm-row-off': !row.installed }">
+                <td class="m-backend">{{ row.label }}</td>
+                <td class="m-meta">{{ metaLabel('matrixInt', row.integration) }}</td>
+                <td class="m-meta">{{ metaLabel('matrixDisc', row.discretization) }}</td>
+                <td v-for="nt in matrix.nodeTypes" :key="nt" class="m-cell">
+                  <span v-if="row.nodes[nt] === 'yes'" class="dot dot-yes"
+                        :title="t('docs.matrixYes')"></span>
+                  <span v-else-if="row.nodes[nt] === 'cond'" class="dot dot-cond"
+                        :title="condTitle(row, nt)"></span>
+                  <span v-else class="dot dot-no" :title="t('docs.matrixNo')"></span>
+                </td>
+                <td class="m-notes">
+                  {{ notesText(row) }}{{ row.installed ? '' : '（' + t('docs.matrixNotInstalled') + '）' }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="docs-note matrix-legend">
+          <span class="dot dot-yes"></span><span>{{ t('docs.matrixYes') }}</span>
+          <span class="dot dot-cond"></span><span>{{ t('docs.matrixCond') }}</span>
+          <span class="dot dot-no"></span><span>{{ t('docs.matrixNo') }}</span>
+        </p>
         <h4>{{ t('docs.simSemanticsTitle') }}</h4>
         <ol>
           <li v-for="key in simSemantics" :key="key">{{ t(key) }}</li>
@@ -169,8 +210,8 @@
 <script>
 /**
  * DocsDialog：文档弹窗（六标签）。
- *  ① 快速上手：三条工作流程走查（EEG 标注 / 单元审阅 / ONNX → NIR，与主页三张卡
- *     同口径；每条是有序步骤，末步写明导出物与回流生态）+ 自动路由 + 隐私 +
+ *  ① 快速上手：三条工作流程走查（EEG 标注 / 单元审阅 / ONNX → NIR，与主页工具区的
+ *     三个工具入口对应；每条是有序步骤，末步写明导出物与回流生态）+ 自动路由 + 隐私 +
  *     快捷键总表（按线分组的全集：全局 / NIR 编辑器 / EEG / NWB 各一张小表，直接
  *     渲染 src/io/keymaps.js 的 KEY_GROUPS——键位的单一事实源在这里展示）；
  *  ② EEG ③ NWB ④ NIR 编辑器 ⑤ ONNX 导入：各线分步操作说明（有序步骤 + 尾注）；
@@ -181,9 +222,21 @@
  * 快速上手标签（App.openDocsQuick）。打开时默认激活 defaultTab（App 按当前 route
  * 算：editor->NIR、nwb->NWB、edf->EEG、home->快速上手）。
  */
-import { t } from '../i18n/index.js'
+import { t, tOr, tServer } from '../i18n/index.js'
 import { H5WASM_NIST_NOTICE, HDF5_COPYRIGHT_NOTICE, H5WASM_VERSION, H5WASM_SOURCE_URL } from '../core/nwb/licenses.js'
 import { KEY_GROUPS, ACTION_DESC_KEYS, displayCombo } from '../io/keymaps.js'
+// 后端支持总表：core 层纯数据（server/scripts/dump_backend_matrix.py 实测生成，
+// tests/test_backend_matrix.py 保证不悄悄过时），组件直接导入，不手抄。
+import backendMatrix from '../core/nir/backendMatrix.json'
+
+// 节点类型列头短名（悬停列头经 title 显示全名，表不至于过宽）
+const NODE_SHORT_NAMES = {
+  LIF: 'LIF', LI: 'LI', IF: 'IF', I: 'I',
+  CubaLIF: 'CuLIF', CubaLI: 'CuLI',
+  Linear: 'Lin', Affine: 'Aff', Conv1d: 'C1d', Conv2d: 'C2d',
+  AvgPool2d: 'AvgP', SumPool2d: 'SumP', Flatten: 'Flat',
+  Scale: 'Scale', Threshold: 'Thr', Delay: 'Dly',
+}
 
 // 快捷键总表：直接从 keymaps.js 的 KEY_GROUPS 派生（键位单一事实源的展示面）。
 // 每组渲染一张小表：按键（displayCombo 规范化键帽）+ 功能（ACTION_DESC_KEYS 的 i18n key）。
@@ -198,7 +251,7 @@ const keyGroupRows = KEY_GROUPS.map((group) => ({
   })),
 }))
 
-// 快速上手的三条工作流程（与主页三张卡同口径）：流程名 + 有序步骤 key 清单
+// 快速上手的三条工作流程（与主页工具区的三个工具入口对应）：流程名 + 有序步骤 key 清单
 const FLOWS = [
   { id: 'eeg', titleKey: 'docs.flowEegTitle', stepKeys: ['docs.flowEegS1', 'docs.flowEegS2', 'docs.flowEegS3', 'docs.flowEegS4', 'docs.flowEegS5'] },
   { id: 'nwb', titleKey: 'docs.flowNwbTitle', stepKeys: ['docs.flowNwbS1', 'docs.flowNwbS2', 'docs.flowNwbS3', 'docs.flowNwbS4', 'docs.flowNwbS5'] },
@@ -240,6 +293,8 @@ export default {
       activeTab: 'quick',
       keyGroups: keyGroupRows,
       flows: FLOWS,
+      // 后端支持总表数据（core 层纯数据，见文件头部说明）
+      matrix: backendMatrix,
       eegSteps: EEG_STEPS,
       eegNotes: EEG_NOTES,
       nwbSteps: NWB_STEPS,
@@ -289,6 +344,25 @@ export default {
   },
   methods: {
     t,
+    tOr,
+    // 节点类型列头短名（未知类型回退全名）
+    nodeShort(nodeType) {
+      return NODE_SHORT_NAMES[nodeType] || nodeType
+    },
+    // 接入/离散的取值文案：docs.matrixInt.<value> / docs.matrixDisc.<value>，
+    // 键按段拼出（避免字面量键被 i18n 守卫当成残缺键扫描），缺键回退原值
+    metaLabel(section, value) {
+      return tOr(['docs', section, value].join('.'), value)
+    },
+    // 条件格的悬停提示：该格的实测条件说明 + 图例文案
+    condTitle(row, nodeType) {
+      const note = row.nodeNotes && row.nodeNotes[nodeType]
+      return (note ? note + '\n' : '') + t('docs.matrixCond')
+    },
+    // 限制说明：优先后端自报的机器码文案（sim.serverNote，双语），回退 JSON 原文
+    notesText(row) {
+      return tServer(row.noteCode, {}, row.notes)
+    },
     handleClose() {
       this.$emit('close')
     }
@@ -347,6 +421,104 @@ export default {
 .docs-note.privacy {
   color: var(--sv-primary-hover);
   margin-bottom: 10px;
+}
+
+/* ---- 后端支持总表：横向滚动 + 小字号紧凑表 ---- */
+.matrix-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--sv-border);
+  border-radius: var(--sv-radius-sm);
+  margin: 6px 0 4px;
+}
+
+.matrix-table {
+  border-collapse: collapse;
+  font-size: 11px;
+  line-height: 1.4;
+  min-width: 100%;
+}
+
+.matrix-table th,
+.matrix-table td {
+  border: 1px solid var(--sv-border);
+  padding: 3px 6px;
+  text-align: left;
+  color: var(--sv-text-regular);
+  white-space: nowrap;
+}
+
+.matrix-table th {
+  background: var(--sv-bg-node);
+  color: var(--sv-text-secondary);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+}
+
+.matrix-table .m-backend {
+  font-weight: 600;
+  color: var(--sv-text-primary);
+  position: sticky;
+  left: 0;
+  background: var(--sv-bg-node);
+}
+
+.matrix-table .m-meta {
+  color: var(--sv-text-secondary);
+}
+
+.matrix-table .m-cell {
+  text-align: center;
+  min-width: 26px;
+}
+
+.matrix-table .m-notes {
+  white-space: normal;
+  min-width: 180px;
+  max-width: 260px;
+  word-break: break-word;
+  color: var(--sv-text-secondary);
+}
+
+/* 未安装的占位行整行弱化 */
+.matrix-table .m-row-off .m-backend,
+.matrix-table .m-row-off .m-meta,
+.matrix-table .m-row-off .m-notes {
+  color: var(--sv-text-secondary);
+  opacity: 0.65;
+}
+
+/* 支持标记：实心点 / 半点 / 空心点（含义见图例） */
+.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  vertical-align: middle;
+}
+
+.dot-yes {
+  background: var(--sv-primary-hover);
+}
+
+.dot-cond {
+  background: linear-gradient(to top, var(--sv-primary-hover) 50%, transparent 50%);
+  border: 1px solid var(--sv-primary-hover);
+}
+
+.dot-no {
+  border: 1px solid var(--sv-text-secondary);
+  background: transparent;
+}
+
+/* 图例：三个标记 + 文案，一行排开 */
+.matrix-legend {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 6px 0 10px;
 }
 
 /* 快捷键总表：按线分组，组标题 + 每组一张紧凑表 */

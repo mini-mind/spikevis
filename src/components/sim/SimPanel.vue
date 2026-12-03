@@ -1,6 +1,6 @@
 <template>
   <!-- 仿真面板：编辑器线的右侧停靠面板（App 层 v-show 控制展开/收起，收起时画布占满）。
-       分区自上而下：服务连接 -> 运行配置（步长/步数/刺激/后端选择）-> 运行按钮 ->
+       分区自上而下：服务状态 -> 运行配置（步长/步数/刺激/后端选择）-> 运行按钮 ->
        错误提示 -> 探针图 -> 后端对比 -> 画布着色图例。 -->
   <div class="sim-panel" :class="{ 'is-embedded': embedded }">
     <!-- 标题行：独立停靠模式下显示标题 + 收起按钮；嵌入 RightDock 时由外层标签栏承担 -->
@@ -15,35 +15,22 @@
     <div v-if="!doc" class="sim-hint">{{ t('msg.loadFirst') }}</div>
 
     <template v-else>
-      <!-- 分区：服务连接 -->
+      <!-- 分区：后端服务状态。页面由仿真服务托管（Docker 镜像 / --static）时自动连接；
+           静态托管页（如 GitHub Pages）没有服务：本页 JS 引擎照常可运行，多后端对比需要一体镜像 -->
       <div class="sim-section-title">{{ t('sim.sectionConnection') }}</div>
       <div class="sim-conn">
-        <div class="sim-row">
-          <label class="sim-label">{{ t('sim.serverUrl') }}</label>
-          <el-input v-model="baseUrl" size="small" class="sim-conn-url" />
-        </div>
-        <div class="sim-row">
-          <label class="sim-label">{{ t('sim.token') }}</label>
-          <el-input v-model="token" size="small" type="password" show-password class="sim-conn-token" />
-        </div>
         <div class="sim-row sim-conn-actions">
           <span class="sim-status" :class="`is-${status}`">
             <span class="sim-status-dot"></span>{{ statusText }}
           </span>
-          <el-button size="small" :loading="status === 'connecting'" :disabled="status === 'online'" @click="onConnect">
-            {{ t('sim.connect') }}
-          </el-button>
-          <el-button size="small" :disabled="status !== 'online'" @click="disconnect">
-            {{ t('sim.disconnect') }}
-          </el-button>
         </div>
-        <!-- 服务版本（已连接时） -->
+        <!-- 服务版本（可用时） -->
         <div v-if="serverVersion" class="sim-note">{{ t('sim.serverVersion', { version: serverVersion }) }}</div>
-        <!-- 未连接时的安装启动命令（一行，等宽字体） -->
-        <div v-if="status !== 'online'" class="sim-note">
+        <div v-if="!hosted" class="sim-note">
           {{ t('sim.installHint') }}
           <code class="sim-cmd">{{ t('sim.installCmd') }}</code>
         </div>
+        <div v-else-if="status === 'offline'" class="sim-note">{{ t('sim.serviceStopped') }}</div>
         <!-- 能力清单：默认一行摘要，点按钮展开完整安装明细（节省垂直空间） -->
         <div v-if="backends.length > 0" class="sim-backend-cap">
           <div class="sim-cap-summary">
@@ -174,7 +161,9 @@
 
       <!-- 后端多选（来自 capabilities；未安装的禁选） -->
       <div class="sim-stim-title">{{ t('sim.pickBackends') }}</div>
-      <div v-if="installedBackends.length === 0" class="sim-hint">{{ t('sim.backendsNone') }}</div>
+      <!-- 静态托管页没有服务：只留一句说明，面板以“在本页运行”为主，不堆一屏用不了的选项 -->
+      <div v-if="!hosted" class="sim-hint">{{ t('sim.backendsNone') }}</div>
+      <div v-else-if="installedBackends.length === 0" class="sim-hint">{{ t('sim.backendsNoneHosted') }}</div>
       <el-checkbox-group v-else v-model="selectedBackends" class="sim-backend-picks">
         <el-checkbox
           v-for="b in installedBackends"
@@ -185,10 +174,10 @@
         >{{ b.name }}</el-checkbox>
       </el-checkbox-group>
 
-      <!-- 运行按钮 -->
+      <!-- 运行按钮：没有服务时“在本页运行”是实心主按钮（访客的第一动作），后端按钮只在有服务时出现 -->
       <div class="sim-run">
         <el-button
-          size="small" type="primary" plain
+          size="small" type="primary" :plain="hosted"
           :loading="runningLocal"
           @click="onRunLocal"
         >{{ t('sim.runLocal') }}</el-button>
@@ -198,12 +187,14 @@
           @click="onCancelLocal"
         >{{ t('common.cancel') }}</el-button>
         <el-button
+          v-if="hosted"
           size="small" type="primary"
           :loading="runningBackend"
           :disabled="status !== 'online' || selectedBackends.length === 0"
           :title="status !== 'online' ? t('sim.needConnect') : (selectedBackends.length === 0 ? t('sim.pickBackend') : '')"
           @click="onRunBackends"
         >{{ t('sim.runBackends') }}</el-button>
+        <!-- runningBackend 只会在有服务时为真（后端运行按钮本身只在有服务时出现） -->
         <el-button
           v-if="runningBackend"
           size="small" type="danger" plain
@@ -216,9 +207,9 @@
       <div v-if="localResult" class="sim-exports">
         <el-button size="small" @click="downloadNirData">{{ t('sim.downloadNirData') }}</el-button>
         <el-button size="small" @click="downloadTsv">{{ t('sim.downloadTsv') }}</el-button>
-        <!-- 导出为 NWB：模块由下载线提供（io/nwbExportClient.js），缺失/服务不支持时
-             只提示不报错；文件名 <文档名去扩展名>_<后端>.nwb -->
-        <el-button size="small" :loading="exportingNwb" @click="onExportNwb">{{ t('sim.exportNwb') }}</el-button>
+        <!-- 导出为 NWB：走仿真服务，没有服务时不出现。模块由下载线提供（io/nwbExportClient.js），
+             服务不支持时只提示不报错；文件名 <文档名去扩展名>_<后端>.nwb -->
+        <el-button v-if="hosted" size="small" :loading="exportingNwb" @click="onExportNwb">{{ t('sim.exportNwb') }}</el-button>
       </div>
 
       <!-- 后端运行提示：框架假设的步长与请求不一致（时间轴不可直接对比）、执行路径回退说明 -->
@@ -248,8 +239,9 @@
       <!-- 探针图（选中节点同步自画布） -->
       <ProbeView :result="localResult" :node-name="selectedName" class="sim-probe" />
 
-      <!-- 后端对比表（参考 = 本页 JS 引擎结果） -->
+      <!-- 后端对比表（参考 = 本页 JS 引擎结果）；没有服务时无从对比，整块不出现 -->
       <BackendCompare
+        v-if="hosted"
         :local-result="localResult"
         :backend-runs="backendRuns"
         :threshold="threshold"
@@ -259,7 +251,7 @@
       <!-- 画布着色图例 -->
       <div class="sim-legend">
         <span class="sim-legend-item"><span class="sim-legend-cool"></span>→<span class="sim-legend-hot"></span>{{ t('sim.rateLegend') }}</span>
-        <span class="sim-legend-item"><span class="sim-legend-diff"></span>{{ t('sim.diffLegend') }}</span>
+        <span v-if="hosted" class="sim-legend-item"><span class="sim-legend-diff"></span>{{ t('sim.diffLegend') }}</span>
       </div>
     </template>
   </div>
@@ -287,6 +279,7 @@ import { constant, periodic, poisson, rate, encodeNirData, parseNirData, SimErro
 import { startSimTask } from '../../core/sim/worker/simWorkerClient.js'
 import { getBackend, inputNodesOf, collectNodes } from '../../io/nirIO.js'
 import { useService } from '../../app/context.js'
+import { isHostedByService } from '../../io/simClient.js'
 import ProbeView from './ProbeView.vue'
 import BackendCompare from './BackendCompare.vue'
 
@@ -315,20 +308,16 @@ export default {
     const doc = documentService.doc
     const fileName = documentService.fileName
     // 连接状态/版本/能力清单/客户端（ref 原样解构，模板用法与原 props 一致）
-    const { status, serverVersion, backends, client, connect, disconnect, run, exportNwb } = simulation
+    const { status, serverVersion, backends, client, connect, run, exportNwb } = simulation
     // 真实放电刺激源（桥 1 的窄接口；null = 没有可用源）
     const nwbSource = stimulus.source
 
-    // ---- 连接区草稿 ----
-    // 本机服务用 --static 托管网页时会给出 http://127.0.0.1:端口/spikevis/#token=xxx 的地址：
-    // 令牌放在 URL 片段里（不会发给服务器），这里读出来预填并自动连接；此时服务地址
-    // 就是页面自己的源（同源访问，没有跨源问题）
-    const hashToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('token') || ''
-    const baseUrl = ref(hashToken && window.location.port ? window.location.origin : 'http://127.0.0.1:8765')
-    const token = ref(hashToken)
-    const onConnect = () => connect({ baseUrl: baseUrl.value, token: token.value })
-    // 带 URL 令牌时立即触发连接（同步把 status 置为 connecting，避免首帧闪出离线提示条）
-    if (hashToken) onConnect()
+    // ---- 后端服务 ----
+    // 页面由仿真服务托管（index.html 带 meta 标记）时自动连接页面自己的源；
+    // 静态托管页没有标记，后端功能保持“不可用”
+    const hosted = isHostedByService()
+    // 有标记时立即触发连接（同步把 status 置为 connecting，避免首帧闪出不可用提示条）
+    if (hosted) connect()
 
     // ---- 运行配置 ----
     const dt = ref(1e-3)
@@ -731,17 +720,13 @@ export default {
         off: t('sim.statusOff'),
         connecting: t('sim.statusConnecting'),
         online: t('sim.statusOnline'),
-        'bad-token': t('sim.statusBadToken'),
         offline: t('sim.statusOffline'),
       }
       return map[status.value] || t('sim.statusOff')
     })
 
     return {
-      baseUrl,
-      token,
-      onConnect,
-      disconnect,
+      hosted,
       // 服务状态（原 props，现经 simulationService/documentService；模板用法不变）
       status,
       serverVersion,
@@ -923,12 +908,6 @@ export default {
   color: var(--sv-text-secondary);
 }
 
-.sim-conn-url,
-.sim-conn-token {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 .sim-conn-actions {
   justify-content: flex-start;
   flex-wrap: wrap;
@@ -958,7 +937,6 @@ export default {
   background: var(--sv-warning);
 }
 
-.sim-status.is-bad-token .sim-status-dot,
 .sim-status.is-offline .sim-status-dot {
   background: var(--sv-danger);
 }
@@ -967,7 +945,6 @@ export default {
   color: var(--sv-success-bright);
 }
 
-.sim-status.is-bad-token,
 .sim-status.is-offline {
   color: var(--sv-danger);
 }

@@ -32,7 +32,7 @@
       </button>
     </div>
 
-    <!-- 展开态容器：用 v-show 保活（不要 v-if 卸载插槽，保证 SimPanel 始终挂载以完成 URL 令牌自动连接与状态保持） -->
+    <!-- 展开态容器：用 v-show 保活（不要 v-if 卸载插槽，保证 SimPanel 始终挂载以完成后端服务自动连接与状态保持） -->
     <div v-show="open" class="dock-panel">
       <div
         class="dock-resize-handle"
