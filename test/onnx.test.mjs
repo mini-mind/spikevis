@@ -1254,7 +1254,7 @@ describe('B2：NIR 目标兼容性静态数据（compat.js）', () => {
         assert.ok(['spikingjelly', 'brian2', 'brainpy'].includes(t.name), `${t.name} 只有未被官方表收录才允许 source=null`);
         assert.ok(typeof t.notes === 'string' && t.notes.length > 0, `${t.name} source=null 时 notes 必须写明数据来源`);
       }
-      assert.ok(t.checkedAt === '2026-11-30' || t.checkedAt === '2026-12-01', `${t.name}.checkedAt`);
+      assert.match(t.checkedAt, /^\d{4}-\d{2}-\d{2}$/, `${t.name}.checkedAt 应为 YYYY-MM-DD 日期`);
       assert.ok(typeof t.label === 'string' && t.label.length > 0);
     }
     const lava = getNirTarget('lava-dl');
@@ -1264,14 +1264,19 @@ describe('B2：NIR 目标兼容性静态数据（compat.js）', () => {
     assert.equal(getNirTarget('no-such'), null);
   });
 
-  it('checkTargetSupport(conv_bn 默认 doc, sinabs)：Threshold 不支持 -> ok=false', () => {
+  it('checkTargetSupport(conv_bn 默认 doc)：sinabs 走通用 torch 支持 Threshold -> ok=true；spyx/hxtorch 不支持 Threshold -> ok=false', () => {
     const { doc } = convert('conv_bn');
+    // 服务端 sinabs（OfficialTorchBackend + _ALLOW_GENERIC_FALLBACK=True）实测支持 Threshold
     const r = checkTargetSupport(doc, 'sinabs');
-    assert.equal(r.ok, false);
-    assert.deepEqual(r.unsupported, [{ node: 'relu1', type: 'Threshold' }]);
-    assert.ok(r.supported.includes('conv1') && r.supported.includes('gemm1')
+    assert.equal(r.ok, true, `sinabs 服务端支持 Threshold：${JSON.stringify(r.unsupported)}`);
+    assert.deepEqual(r.unsupported, []);
+    assert.ok(r.supported.includes('conv1') && r.supported.includes('gemm1') && r.supported.includes('relu1')
       && r.supported.includes('x') && r.supported.includes('flatten1') && r.supported.includes('g'));
-    // 阴性对照（判读方向）：同一 doc 换 hxtorch（只读 Linear/CubaLI/CubaLIF），unsupported 必须变成 4 个
+    // 阴性对照 1：spyx 不支持 Threshold（但支持 Conv2d/Flatten/Affine），仅 relu1 unsupported
+    const sx = checkTargetSupport(doc, 'spyx');
+    assert.equal(sx.ok, false);
+    assert.deepEqual(sx.unsupported, [{ node: 'relu1', type: 'Threshold' }]);
+    // 阴性对照 2：同一 doc 换 hxtorch（只读 Linear/CubaLI/CubaLIF），unsupported 必须变成 4 个
     const h = checkTargetSupport(doc, 'hxtorch');
     assert.equal(h.ok, false);
     assert.equal(h.unsupported.length, 4);
@@ -1313,7 +1318,7 @@ describe('B2：NIR 目标兼容性静态数据（compat.js）', () => {
     assert.throws(() => checkTargetSupport(doc, 'no-such-target'), TypeError);
   });
 
-  it('实测校正：norse/snntorch/sinabs/rockpool/spyx 的 read 以实测为准，与文档表的出入可追溯', () => {
+  it('实测校正：norse/snntorch/sinabs/rockpool/spyx 的 read 与服务端对齐，与文档表的出入可追溯', () => {
     // sample.nir 的结构：Input → Linear → LIF → Linear → Output
     const root = makeNodeRecord('NIRGraph');
     root.children = {
@@ -1321,22 +1326,29 @@ describe('B2：NIR 目标兼容性静态数据（compat.js）', () => {
       lif: makeNodeRecord('LIF'), readout: makeNodeRecord('Linear'), output: makeNodeRecord('Output'),
     };
     const doc = createDocument('1.0.8', root);
-    // 文档表没列 Linear：norse/snntorch/rockpool 实测支持（必须 ok），sinabs 实测不支持（必须红）
+    // 服务端实测：norse/snntorch/sinabs（通用 torch 回退）/rockpool/spyx（对齐适配）均支持 Linear + LIF
     assert.equal(checkTargetSupport(doc, 'norse').ok, true);
     assert.equal(checkTargetSupport(doc, 'snntorch').ok, true);
-    const sa = checkTargetSupport(doc, 'sinabs');
-    assert.equal(sa.ok, false);
-    assert.deepEqual(sa.unsupported.map((u) => u.type), ['Linear', 'Linear']);
+    assert.equal(checkTargetSupport(doc, 'sinabs').ok, true);
+    assert.equal(checkTargetSupport(doc, 'spyx').ok, true);
+    // 阴性对照：sinabs 神经元不支持 CubaLIF（不在 _KNOWN_TYPES 且神经元不走通用回退）
+    const cubaRoot = makeNodeRecord('NIRGraph');
+    cubaRoot.children = { input: makeNodeRecord('Input'), c: makeNodeRecord('CubaLIF'), output: makeNodeRecord('Output') };
+    const saBad = checkTargetSupport(createDocument('1.0.8', cubaRoot), 'sinabs');
+    assert.equal(saBad.ok, false);
+    assert.deepEqual(saBad.unsupported, [{ node: 'c', type: 'CubaLIF' }]);
     // 文档列了 LI、实测不支持：norse/rockpool 的 read 不含 LI，docsRead 含
     assert.ok(!getNirTarget('norse').read.includes('LI'));
     assert.ok(getNirTarget('norse').docsRead.includes('LI'));
     assert.ok(getNirTarget('norse').read.includes('Linear'));
-    assert.ok(!getNirTarget('rockpool').read.includes('LI'), 'rockpool 实测 LI 不可用（tau 被截成整数）');
+    assert.ok(!getNirTarget('rockpool').read.includes('LI'), 'rockpool 实测 LI 不可用（不在适配类型内）');
     assert.ok(getNirTarget('rockpool').docsRead.includes('LI'));
     assert.ok(getNirTarget('rockpool').read.includes('Linear'));
-    // spyx：Linear 实测过不了官方导入（参数换算 bug），read 不含 Linear 而 docsRead 含
-    assert.ok(!getNirTarget('spyx').read.includes('Linear'));
-    assert.ok(getNirTarget('spyx').docsRead.includes('Linear'));
+    // spyx 对齐适配已支持 Linear/Affine/Conv2d/SumPool2d/LI，但仍不支持 Conv1d/Threshold
+    assert.ok(getNirTarget('spyx').read.includes('Linear'));
+    assert.ok(getNirTarget('spyx').read.includes('LI'));
+    assert.ok(!getNirTarget('spyx').read.includes('Conv1d'));
+    assert.ok(!getNirTarget('spyx').read.includes('Threshold'));
     // 实测目标带版本与 diff 说明，basis=measured；没接成的目标 measured=null、basis=docs
     // 且必须带 measuredNote 写明本机未接成的原因
     for (const name of ['norse', 'snntorch', 'sinabs', 'rockpool', 'spyx', 'spikingjelly', 'brian2', 'nengo', 'spinnaker2', 'jaxsnn', 'brainpy']) {
@@ -1391,7 +1403,7 @@ describe('B2：NIR 目标兼容性静态数据（compat.js）', () => {
     }
   });
 
-  it('实测支持节点按 node_support.md 填写：sample 形图 spikingjelly/rockpool/brian2 全过、spyx 因官方 bug 不过', () => {
+  it('实测支持节点与服务端对齐：sample 形图 spikingjelly/rockpool/brian2/spyx 全过，阴性对照非支持类型必红', () => {
     const root = makeNodeRecord('NIRGraph');
     root.children = {
       input: makeNodeRecord('Input'), hidden: makeNodeRecord('Linear'),
@@ -1399,21 +1411,25 @@ describe('B2：NIR 目标兼容性静态数据（compat.js）', () => {
     };
     root.edgePairs = [['input', 'hidden'], ['hidden', 'lif'], ['lif', 'readout'], ['readout', 'output']];
     const doc = createDocument('1.0.8', root);
-    // node_support.md 的 sample 图：spikingjelly/rockpool/brian2 整图导入 ok=True
+    // 服务端实测：spikingjelly/rockpool/brian2/spyx 对 sample 图均全支持
     assert.equal(checkTargetSupport(doc, 'spikingjelly').ok, true);
     assert.equal(checkTargetSupport(doc, 'rockpool').ok, true);
     assert.equal(checkTargetSupport(doc, 'brian2').ok, true);
-    // spyx：Linear 实测不在 read（官方参数换算 bug：后面不是 CubaLIF 必崩），两个 Linear 必须红
     const sx = checkTargetSupport(doc, 'spyx');
-    assert.equal(sx.ok, false);
-    assert.deepEqual(sx.unsupported, [{ node: 'hidden', type: 'Linear' }, { node: 'readout', type: 'Linear' }]);
-    assert.ok(sx.supported.includes('lif'), 'spyx 实测 LIF 支持');
+    assert.equal(sx.ok, true, `spyx 对齐适配支持 Linear + LIF：${JSON.stringify(sx.unsupported)}`);
+    assert.ok(sx.supported.includes('hidden') && sx.supported.includes('lif') && sx.supported.includes('readout'));
+    // 阴性对照：spyx 不支持 Conv1d / Delay，含它们的图必须红
+    const sxBadRoot = makeNodeRecord('NIRGraph');
+    sxBadRoot.children = { c1: makeNodeRecord('Conv1d'), d: makeNodeRecord('Delay') };
+    const sxBad = checkTargetSupport(createDocument('1.0.8', sxBadRoot), 'spyx');
+    assert.equal(sxBad.ok, false);
+    assert.deepEqual(sxBad.unsupported, [{ node: 'c1', type: 'Conv1d' }, { node: 'd', type: 'Delay' }]);
     // brian2 自写映射覆盖 nir 1.0.8 全部可导出类型（all_types 图 15 计算节点实测整图通过）
     const allTypes = ['Affine', 'Linear', 'Scale', 'Flatten', 'Delay', 'Threshold', 'I', 'IF', 'LI', 'LIF', 'CubaLI', 'CubaLIF', 'Conv1d', 'Conv2d', 'AvgPool2d', 'SumPool2d'];
     const b2 = getNirTarget('brian2');
     for (const type of allTypes) assert.ok(b2.read.includes(type), `brian2 应支持 ${type}`);
-    // 阴性对照（判读方向）：同一 allTypes 集合对 spyx 大半不在 read——"全覆盖"断言必须能红
-    assert.ok(getNirTarget('spyx').read.filter((x) => allTypes.includes(x)).length < allTypes.length);
+    // 阴性对照（判读方向）：同一 allTypes 集合对 spyx 只支持 9 种（< 16）——"全覆盖"断言必须能红
+    assert.equal(getNirTarget('spyx').read.filter((x) => allTypes.includes(x)).length, 9);
   });
 
   it('条件支持沿用实测约束：spikingjelly 的 LIF/IF/CubaLIF 带官方参数条件', () => {
@@ -1433,10 +1449,43 @@ describe('B2：NIR 目标兼容性静态数据（compat.js）', () => {
     const b2 = checkTargetSupport(mk({ n: makeNodeRecord('LIF'), m: makeNodeRecord('IF') }), 'brian2');
     assert.equal(b2.ok, true);
     assert.deepEqual(b2.conditional, []);
-    // spikingjelly 的 read 不含映射外类型：LI/I/Scale/Delay/Threshold/SumPool2d 必须 unsupported
+    // spikingjelly 神经元不支持 LI/I/CubaLI（但非神经元节点走通用 torch 回退支持 SumPool2d/Scale/Threshold/Delay）
     const sjBad = checkTargetSupport(mk({ li: makeNodeRecord('LI') }), 'spikingjelly');
     assert.equal(sjBad.ok, false);
     assert.deepEqual(sjBad.unsupported, [{ node: 'li', type: 'LI' }]);
+  });
+
+  it('实测第五轮守卫：已安装后端的 compat.js 静态 read 集合与服务端实测 backendMatrix.json 逐格一致', () => {
+    const matrix = JSON.parse(readFileSync(new URL('../src/core/nir/backendMatrix.json', import.meta.url), 'utf8'));
+    const byName = Object.fromEntries(matrix.backends.map((b) => [b.name, b]));
+    const checked = [];
+    for (const target of NIR_TARGETS) {
+      const row = byName[target.name];
+      if (!row || !row.installed) continue;
+      checked.push(target.name);
+      const expected = matrix.nodeTypes
+        .filter((nt) => row.nodes[nt] === 'yes' || row.nodes[nt] === 'cond')
+        .sort();
+      const actual = [...new Set(target.read)].sort();
+      assert.deepEqual(
+        actual,
+        expected,
+        `${target.name} 的静态 read 与 backendMatrix.json 不一致`,
+      );
+    }
+    // 必须覆盖全部 11 个已安装实测后端（防空跑）
+    assert.equal(checked.length, 11);
+    // 阴性对照：rockpool 不走通用回退（不含 Threshold）、norse/snntorch/spikingjelly 不含 LI、sinabs 不含 CubaLIF
+    assert.ok(!getNirTarget('rockpool').read.includes('Threshold'));
+    for (const name of ['norse', 'snntorch', 'spikingjelly']) {
+      assert.ok(!getNirTarget(name).read.includes('LI'), `${name} 神经元不支持 LI`);
+      assert.ok(!getNirTarget(name).read.includes('I'), `${name} 神经元不支持 I`);
+      assert.ok(!getNirTarget(name).read.includes('CubaLI'), `${name} 神经元不支持 CubaLI`);
+    }
+    assert.ok(!getNirTarget('sinabs').read.includes('CubaLIF'));
+    // spyx 线性链参数条件：SumPool2d 须提示非零 padding 限制
+    const spyxSpec = getNirTarget('spyx');
+    assert.match(spyxSpec.measured.conditions.SumPool2d, /padding/);
   });
 
   it('实测第三轮（2026-12-01）：nengo/spinnaker2/jaxsnn/brainpy 在表、basis=measured、返回结构合法', () => {

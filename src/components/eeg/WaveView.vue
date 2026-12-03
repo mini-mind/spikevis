@@ -99,6 +99,8 @@ export default {
     annotations: { type: Array, default: () => [] },
     /** 光标时间（秒；事件插入点） */
     cursorS: { type: Number, default: 0 },
+    /** 显示滤波配置（null 或 enabled=false 时直走未滤波原路径） */
+    filter: { type: Object, default: null },
   },
   emits: ['navigate', 'cursor', 'window-error', 'decim', 'segment', 'remove-event'],
   setup(props, { emit }) {
@@ -186,7 +188,7 @@ export default {
       const isFirst = firstFramePending;
       if (!isFirst) windowSwitchT0 = performance.now(); // 窗口切换打点起点
       try {
-        const win = await s.readWindow(props.winStartS, props.windowS);
+        const win = await s.readWindow(props.winStartS, props.windowS, props.filter);
         if (seq !== loadSeq || s !== props.session) return; // 旧响应丢弃
         winData = win;
         let total = 0;
@@ -597,6 +599,10 @@ export default {
 
     // 窗口变化：重新取数（rAF 合帧 + 序号守卫）
     watch(() => [props.winStartS, props.windowS], () => {
+      if (props.session) scheduleLoad();
+    });
+    // 滤波配置变化：重新取数（开关或改频率立即生效；关闭回未滤波原路径）
+    watch(() => props.filter, () => {
       if (props.session) scheduleLoad();
     });
     // 纯样式/标注/光标变化：只重画，不取数

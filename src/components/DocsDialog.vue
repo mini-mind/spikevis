@@ -259,7 +259,7 @@ const FLOWS = [
 ]
 
 // 各线标签的分步说明：steps = 有序步骤 key 清单；notes = 步骤外的尾注（撤销、语言切换等）
-const EEG_STEPS = ['docs.eegOpen', 'docs.eegNavigate', 'docs.eegLazy', 'docs.eegKeysMark', 'docs.eegKeysNav', 'docs.eegEvents', 'docs.eegExport']
+const EEG_STEPS = ['docs.eegOpen', 'docs.eegNavigate', 'docs.filterEeg', 'docs.eegLazy', 'docs.eegKeysMark', 'docs.eegKeysNav', 'docs.eegEvents', 'docs.eegExport', 'docs.importEventsEeg']
 const EEG_NOTES = ['docs.eegUndo']
 const NWB_STEPS = ['docs.nwbOpen', 'docs.nwbSync', 'docs.nwbKeys', 'docs.nwbTimeWindow', 'docs.nwbExport']
 const NWB_NOTES = ['docs.nwbUndo']

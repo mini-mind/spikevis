@@ -4,14 +4,22 @@
          EDF+ 注释再长也只让下面的列表区滚动，导出入口始终可见可达 -->
     <div class="event-panel-top">
       <div class="event-panel-head">{{ t('eeg.panelTitle') }}</div>
-      <!-- 导出（页壳弹确认/组装/下载；零标注先确认） -->
-      <button class="event-panel-export" @click="emit('export')">
-        {{ t('eeg.exportEvents') }}
-      </button>
+      <!-- 导出与导入（页壳处理确认/解析/合并/替换/下载；常驻顶部不被长列表顶走） -->
+      <div class="event-panel-actions">
+        <button class="event-panel-export" data-testid="eeg-events-export" @click="emit('export')">
+          {{ t('eeg.exportEvents') }}
+        </button>
+        <button class="event-panel-import" data-testid="eeg-events-import" @click="emit('import')">
+          {{ t('eeg.importEvents') }}
+        </button>
+      </div>
       <!-- 光标位置（1/2/3 的插入点） -->
       <div class="event-panel-cursor">{{ t('eeg.cursorAt', { t: fmtS(cursorS) }) }}</div>
+      <div v-if="outOfRangeCount > 0" class="event-panel-oor" data-testid="eeg-events-oor">
+        {{ t('eeg.importOutOfRange', { n: outOfRangeCount }) }}
+      </div>
       <div v-if="events.length > 0" class="event-panel-counts">
-        <span v-for="row in eventCountRows" :key="row.label" class="event-count-chip">
+        <span v-for="row in eventCountRows" :key="row.key" class="event-count-chip">
           <span class="event-dot" :style="{ background: row.color }" />{{ row.name }} ×{{ row.count }}
         </span>
       </div>
@@ -27,11 +35,14 @@
             v-for="(ev, i) in shownEvents"
             :key="`e${i}`"
             class="event-panel-row"
+            :class="{ 'event-panel-row-oor': isOutOfRange(ev) }"
+            data-testid="eeg-event-row"
             @click="emit('jump', ev.onsetS)"
           >
             <span class="event-dot" :style="{ background: labelColor(ev.label) }" />
             <span class="event-row-time">{{ fmtS(ev.onsetS) }}</span>
-            <span class="event-row-label">{{ eventRowLabel(ev) }}</span>
+            <span class="event-row-label" :title="eventRowLabel(ev)">{{ eventRowLabel(ev) }}</span>
+            <span v-if="isOutOfRange(ev)" class="event-row-oor">{{ t('eeg.eventsOutOfRangeTag') }}</span>
           </button>
           <div v-if="events.length > SHOW_CAP" class="event-panel-more">
             {{ t('eeg.listMore', { n: events.length - SHOW_CAP }) }}
@@ -72,9 +83,12 @@
  */
 import { computed } from 'vue';
 import { t } from '../../i18n/index.js';
+import { countOutOfRangeEvents, decimalCompare, exactOnsetOf, numberToDecimalExact } from '../../core/edf/index.js';
 
 /** 每个清单最多渲染的条数（超出部分显示"还有 n 条"，防数千注释卡 DOM） */
 const SHOW_CAP = 300;
+/** 计数芯片区最多直接展示的自定义标签种类数（超出归并到"其他标签"防顶栏撑高） */
+const CUSTOM_CHIP_CAP = 6;
 
 /** 标签 -> 主题色变量（与 WaveView 事件轨同一张表） */
 const LABEL_VAR = {
@@ -97,8 +111,10 @@ export default {
     annotations: { type: Array, default: () => [] },
     /** 光标时间（秒） */
     cursorS: { type: Number, default: 0 },
+    /** 当前记录总时长（秒；用于标注与统计超出记录范围的导入事件） */
+    durationS: { type: Number, default: 0 },
   },
-  emits: ['jump', 'export'],
+  emits: ['jump', 'export', 'import'],
   setup(props, { emit }) {
     const varCache = {};
     const cssVar = (name) => {
@@ -107,14 +123,34 @@ export default {
       }
       return varCache[name];
     };
-    const labelColor = (lab) => (lab && LABEL_VAR[lab] ? cssVar(LABEL_VAR[lab]) : cssVar('--sv-text-secondary'));
-    const labelName = (lab) => (lab && LABEL_I18N[lab] ? t(LABEL_I18N[lab]) : String(lab ?? ''));
+    const labelColor = (lab) => (lab && LABEL_VAR[lab] ? cssVar(LABEL_VAR[lab]) : cssVar('--sv-text-primary'));
+    const labelName = (lab) => {
+      if (lab && LABEL_I18N[lab]) return t(LABEL_I18N[lab]);
+      const text = String(lab ?? '');
+      return text.length > 0 ? text : '—';
+    };
 
-    /** 事件行标签文本：标签名 + 时长（拖选打标产生的带时长事件） */
+    /** 事件行标签文本：标签名 + 时长（拖选打标或导入产生的带时长事件） */
     const eventRowLabel = (ev) => {
       const name = labelName(ev.label);
       return ev.durationS != null && ev.durationS > 0 ? `${name} · ${fmtS(ev.durationS)}` : name;
     };
+
+    const durationLimitExact = computed(() => (
+      Number.isFinite(props.durationS) && props.durationS > 0
+        ? numberToDecimalExact(props.durationS)
+        : null
+    ));
+
+    /** 判断单条事件是否超出当前记录时长范围（用精确十进制比较避免边界误差） */
+    const isOutOfRange = (ev) => {
+      const lim = durationLimitExact.value;
+      if (!lim) return false;
+      const onset = exactOnsetOf(ev);
+      return !!(onset && decimalCompare(onset, lim) > 0);
+    };
+
+    const outOfRangeCount = computed(() => countOutOfRangeEvents(props.events, props.durationS));
 
     /** 秒 -> 显示文本（自适应精度；1 位小数起步，>= 60s 转 m:ss.s） */
     const fmtS = (v) => {
@@ -137,12 +173,41 @@ export default {
     const shownEvents = computed(() => props.events.slice(0, SHOW_CAP));
     const shownAnnotations = computed(() => props.annotations.slice(0, SHOW_CAP));
 
-    const eventCountRows = computed(() => Object.keys(LABEL_VAR).map((lab) => ({
-      label: lab,
-      name: labelName(lab),
-      color: labelColor(lab),
-      count: props.events.filter((e) => e.label === lab).length,
-    })));
+    const eventCountRows = computed(() => {
+      const rows = Object.keys(LABEL_VAR).map((lab) => ({
+        key: `builtin:${lab}`,
+        name: labelName(lab),
+        color: labelColor(lab),
+        count: props.events.filter((e) => e.label === lab).length,
+      }));
+      // 聚合自定义标签（导入的 BIDS trial_type 等），超出上限归入"其他标签"
+      const customMap = new Map();
+      for (const ev of props.events) {
+        if (ev.label in LABEL_VAR) continue;
+        const name = labelName(ev.label);
+        customMap.set(name, (customMap.get(name) ?? 0) + 1);
+      }
+      let shownCustom = 0;
+      let otherCount = 0;
+      const customColor = cssVar('--sv-text-primary');
+      for (const [name, count] of customMap.entries()) {
+        if (shownCustom < CUSTOM_CHIP_CAP) {
+          rows.push({ key: `custom:${name}`, name, color: customColor, count });
+          shownCustom += 1;
+        } else {
+          otherCount += count;
+        }
+      }
+      if (otherCount > 0) {
+        rows.push({
+          key: 'custom:__other__',
+          name: t('eeg.eventsOtherLabels'),
+          color: customColor,
+          count: otherCount,
+        });
+      }
+      return rows;
+    });
 
     return {
       t,
@@ -152,6 +217,8 @@ export default {
       labelColor,
       labelName,
       eventRowLabel,
+      isOutOfRange,
+      outOfRangeCount,
       annoText,
       shownEvents,
       shownAnnotations,
@@ -315,7 +382,13 @@ button.event-panel-row:hover {
   text-align: center;
 }
 
-/* 导出：固定区常驻主按钮（对齐 LabelPanel 的导出样式） */
+/* 导出与导入按钮组：常驻顶部固定区 */
+.event-panel-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .event-panel-export {
   width: 100%;
   padding: 8px 10px;
@@ -332,5 +405,48 @@ button.event-panel-row:hover {
   background: var(--sv-primary-hover);
   border-color: var(--sv-primary-hover);
   color: #0a1e30;
+}
+
+.event-panel-import {
+  width: 100%;
+  padding: 7px 10px;
+  color: var(--sv-text-primary);
+  background: var(--sv-bg-base);
+  border: 1px solid var(--sv-border-strong);
+  border-radius: var(--sv-radius);
+  font-weight: 500;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.event-panel-import:hover {
+  background: var(--sv-bg-node-hover);
+  border-color: var(--sv-primary);
+  color: var(--sv-text-primary);
+}
+
+/* 超出记录范围计数提示条 */
+.event-panel-oor {
+  padding: 5px 8px;
+  border-radius: var(--sv-radius);
+  border: 1px solid var(--sv-warning-bright);
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--sv-warning-bright);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.event-panel-row-oor {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.event-row-oor {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--sv-warning-bright);
+  color: var(--sv-warning-bright);
+  font-size: 11px;
+  line-height: 1.5;
 }
 </style>

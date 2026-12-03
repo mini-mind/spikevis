@@ -79,9 +79,12 @@ export class EdfWorkerClient {
   /**
    * 按时间窗读信号：返回 { startS, endS, recordIndices, recordStartsS, signals }，
    * signals[].data 的 buffer 由 worker transfer 过来（零拷贝）。
+   * filter 为 null/未传时 worker 直走未滤波路径；传入启用的滤波配置时在 worker 内
+   * 按上下文缓冲零相位滤波后裁回目标窗口。
    */
-  readWindow(startS, durationS) {
-    return this.call(OPS.READ_WINDOW, { startS, durationS });
+  readWindow(startS, durationS, filter = null) {
+    const payload = filter ? { startS, durationS, filter } : { startS, durationS };
+    return this.call(OPS.READ_WINDOW, payload);
   }
 
   /** 全量注释（worker 内已缓存），注释是小对象数组，JSON 克隆回传 */

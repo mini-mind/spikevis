@@ -41,48 +41,64 @@
  * 实测第四轮（2026-12-02，数据源换成 src/core/nir/backendMatrix.json：由
  * server/scripts/dump_backend_matrix.py 对 16 种节点类型各构造最小图、逐后端
  * 调 check() 实测生成，并有 server/tests/test_backend_matrix.py 防过时）：
- *   - 语义对齐完成后的复测只改过时的 conditions/diff 文案（snntorch 固定步长
+ *   - 语义对齐完成后的复测更新了过时的 conditions/diff 文案（snntorch 固定步长
  *     1e-4、sinabs v_leak==0 / r==1、rockpool 参数须为标量、spikingjelly 的
- *     r/w_in/v_leak 约束均已在适配层移除；spyx 的官方换算 bug 已由适配层替换）；
- *   - read 集合维持保守口径未动（spyx 的 Linear/Affine/Conv2d/SumPool2d/LI
- *     实测已可用，待下一轮刷新 read；连上服务时 live check 按实测覆盖）。
+ *     r/w_in/v_leak 约束均已在适配层移除；spyx 的官方换算 bug 已由适配层替换）。
+ *
+ * 实测第五轮（2026-12-03，静态 read 集合与服务端事实对齐）：
+ *   - 逐文件核对 server/spikevis_server/backends/ 源码并重跑 dump_backend_matrix.py
+ *     实测，刷新 5 个偏保守的已安装后端 read 集合（共 24 格从不支持改为支持）：
+ *     1) norse / snntorch / sinabs / spikingjelly：四个继承 OfficialTorchBackend 且
+ *        _ALLOW_GENERIC_FALLBACK=True 的后端在服务端对非神经元节点可走通用 torch 实现
+ *        （_torch_exec.py），补齐各自缺失的非神经元类型（Conv1d/AvgPool2d/SumPool2d/
+ *        Linear/Scale/Threshold/Delay）；神经元节点仍严格按各自 _KNOWN_TYPES；
+ *     2) spyx：刷新为对齐适配后的 _SUPPORTED_TYPES（新增 Linear/Affine/Conv2d/
+ *        SumPool2d/LI），并补齐 _check_node 里的参数条件（dt <= tau、SumPool2d padding=0）；
+ *     3) jaxsnn：补齐 _cuba_lif_problem 中的 r==1 与 w_in==1 参数条件；
+ *     4) rockpool（_ALLOW_GENERIC_FALLBACK=False）、nengo、spinnaker2、brian2、brainpy
+ *        经逐格核对已与服务端完全一致；lava-dl（已归档占位）与 hxtorch（服务端未接入）
+ *        保持 docs 档原样。
  *
  * 字段约定：读不到/页面未给出的字段写 null，并在 notes 里写明（不猜）。
  */
 
 const CHECKED_AT = '2026-11-30';
-// 实测第二轮的采数日期（node_support.md 的实测轮次）
+// 实测第二/三轮的采数日期（node_support.md 的实测轮次）
 const MEASURED_AT = '2026-12-01';
+// 实测第五轮的采数日期（dump_backend_matrix.py + 服务端源码逐格对齐）
+const MATRIX_AT = '2026-12-03';
 
 /** 各目标读入 NIR 时支持的计算原语集合（示例页 "Supported Primitives" 原文） */
 export const NIR_TARGETS = [
   {
     name: 'norse',
     label: 'Norse',
-    read: ['Affine', 'Linear', 'Conv2d', 'Flatten', 'SumPool2d', 'LIF', 'IF', 'CubaLIF'],
+    // 原生适配 8 类 + 非神经元节点由服务端通用 torch 实现支持（_torch_exec.py）
+    read: ['Affine', 'Linear', 'Conv1d', 'Conv2d', 'AvgPool2d', 'SumPool2d', 'Flatten', 'Scale', 'Threshold', 'Delay', 'LIF', 'IF', 'CubaLIF'],
     docsRead: ['Conv2d', 'Flatten', 'Affine', 'CubaLIF', 'IF', 'LI', 'LIF', 'SumPool2d'],
     write: ['Conv1d', 'Conv2d', 'Flatten', 'Affine', 'Linear', 'CubaLI', 'CubaLIF', 'IF', 'LI', 'LIF', 'AvgPool2d'],
     measured: {
       version: '1.1.0',
       conditions: {},
-      diff: '文档未列 Linear 但实测支持；文档列了 LI 但实测不支持',
+      diff: '文档未列 Linear 但实测支持；文档列了 LI 但实测不支持（神经元仅支持 LIF/IF/CubaLIF，不支持 LI/I/CubaLI）；非神经元节点 Conv1d/AvgPool2d/Scale/Threshold/Delay 在服务端由通用 torch 实现执行',
     },
     source: 'https://neuroir.org/docs/examples/norse/nir-conversion/',
-    checkedAt: CHECKED_AT,
+    checkedAt: MATRIX_AT,
   },
   {
     name: 'snntorch',
     label: 'snnTorch',
-    read: ['Affine', 'Linear', 'Conv2d', 'Flatten', 'AvgPool2d', 'LIF', 'IF', 'CubaLIF'],
+    // 原生适配 8 类 + 非神经元节点由服务端通用 torch 实现支持（_torch_exec.py）
+    read: ['Affine', 'Linear', 'Conv1d', 'Conv2d', 'AvgPool2d', 'SumPool2d', 'Flatten', 'Scale', 'Threshold', 'Delay', 'LIF', 'IF', 'CubaLIF'],
     docsRead: ['Conv2d', 'Flatten', 'Affine', 'Linear', 'CubaLIF', 'IF', 'LIF', 'AvgPool2d'],
     write: ['Conv2d', 'Flatten', 'Affine', 'Linear', 'CubaLIF', 'LIF', 'AvgPool2d'],
     measured: {
       version: '1.0.0',
       conditions: { CubaLIF: '要求 dt <= tau_mem 且 dt <= tau_syn（离散系数须在 [0, 1] 内）；r、w_in、v_leak 任意——对齐前实测的固定步长 1e-4 与 r == tau_mem/1e-4 约束已随语义对齐移除' },
-      diff: '按请求 dt 显式欧拉离散（beta = 1 − dt/tau），已与 NIR 语义对齐，膜电位以 NIR 原单位上报；2026-12-02 复测：对齐前实测的固定步长 1e-4 离散与 r == tau_mem/1e-4 参数约束已不存在',
+      diff: '按请求 dt 显式欧拉离散（beta = 1 − dt/tau），已与 NIR 语义对齐，膜电位以 NIR 原单位上报；2026-12-02 复测：对齐前实测的固定步长 1e-4 离散与 r == tau_mem/1e-4 参数约束已不存在；非神经元节点 Conv1d/SumPool2d/Scale/Threshold/Delay 在服务端由通用 torch 实现执行（神经元仅支持 LIF/IF/CubaLIF）',
     },
     source: 'https://neuroir.org/docs/examples/snntorch/nir-conversion/',
-    checkedAt: CHECKED_AT,
+    checkedAt: MATRIX_AT,
   },
   {
     name: 'lava-dl',
@@ -99,7 +115,8 @@ export const NIR_TARGETS = [
   {
     name: 'sinabs',
     label: 'Sinabs',
-    read: ['Affine', 'Conv1d', 'Conv2d', 'Flatten', 'SumPool2d', 'LIF', 'IF', 'LI'],
+    // 原生适配 8 类 + 非神经元节点由服务端通用 torch 实现支持（_torch_exec.py）
+    read: ['Affine', 'Linear', 'Conv1d', 'Conv2d', 'AvgPool2d', 'SumPool2d', 'Flatten', 'Scale', 'Threshold', 'Delay', 'LIF', 'IF', 'LI'],
     docsRead: ['Conv1d', 'Conv2d', 'Flatten', 'Affine', 'IF', 'LI', 'LIF', 'SumPool2d'],
     write: ['Conv1d', 'Conv2d', 'Flatten', 'Affine', 'IF', 'LI', 'LIF', 'SumPool2d'],
     measured: {
@@ -108,10 +125,10 @@ export const NIR_TARGETS = [
         LIF: '要求 tau > 0（tau 按请求 dt 换算成步数 tau/dt）；v_leak、r、v_reset 任意——对齐前实测的 v_leak == 0 与"tau 按步计"旧口径已随语义对齐移除',
         LI: '要求 tau > 0（tau 按请求 dt 换算成步数 tau/dt）；v_leak 与 r 任意——对齐前实测的 v_leak == 0 且 r == 1 约束已随语义对齐移除',
       },
-      diff: '文档未列 Linear（实测确实不支持）',
+      diff: '框架原生映射不含 Linear/AvgPool2d/Scale/Threshold/Delay，服务端由通用 torch 实现执行；神经元仅支持 LIF/LI/IF，不支持 CubaLIF/CubaLI/I',
     },
     source: 'https://neuroir.org/docs/examples/sinabs/nir-conversion/',
-    checkedAt: CHECKED_AT,
+    checkedAt: MATRIX_AT,
   },
   {
     name: 'rockpool',
@@ -169,19 +186,24 @@ export const NIR_TARGETS = [
   {
     name: 'spyx',
     label: 'Spyx',
-    // 实测第二轮：read 收窄为逐节点诊断实际能转过的类型——Linear/Affine/Conv2d 只在
-    // 后一节点恰为 CubaLIF 时可用（官方参数换算 bug：否则 UnboundLocalError，官方示例图
-    // 在本机同样过不了），Conv1d/SumPool2d 官方映射未实现或不可用；文档表留在 docsRead
-    read: ['LIF', 'IF', 'CubaLIF', 'Flatten'],
+    // 实测第五轮：read 已刷新为对齐适配后的 _SUPPORTED_TYPES（spyx.py）——
+    // 线性/卷积/池化与 LI 在单输入单输出线性链内可用；Conv1d/AvgPool2d/Scale/
+    // Delay/Threshold/I/CubaLI 仍不支持；官方文档表留在 docsRead 供对照
+    read: ['Linear', 'Affine', 'Conv2d', 'SumPool2d', 'Flatten', 'LIF', 'LI', 'IF', 'CubaLIF'],
     docsRead: ['Conv2d', 'Flatten', 'Affine', 'Linear', 'CubaLIF', 'IF', 'LIF', 'SumPool2d'],
     write: ['Conv2d', 'Flatten', 'Affine', 'Linear', 'CubaLIF', 'IF', 'LI', 'LIF', 'SumPool2d', 'Threshold'],
     measured: {
       version: '0.1.20',
-      conditions: {},
-      diff: '由本机对齐适配接入（spyx.nn LIF/IF/LI/CuBaLIF，jax/haiku）：按欧拉折算离散（beta = 1 − dt/τ），r、v_leak、v_reset、单脉冲严格大于、硬复位均按 NIR 语义对齐（官方换算"权重乘 dt/tau_syn、忽略 r 与 v_leak"以及 Linear/Affine/Conv2d 后面不是 CubaLIF 时必崩的 UnboundLocalError 已由适配层替换）；只接单输入单输出线性链（分支/扇入/回边不支持）；read 集合保留对齐前实测的保守口径，2026-12-02 复测（backendMatrix.json）：Linear/Affine/Conv2d/SumPool2d/LI 在线性链内可用',
+      conditions: {
+        LIF: '要求 tau > 0 且 dt <= tau（显式欧拉 beta = 1 − dt/tau 须在 [0, 1] 内）',
+        LI: '要求 tau > 0 且 dt <= tau（显式欧拉 beta = 1 − dt/tau 须在 [0, 1] 内）',
+        CubaLIF: '要求 tau_mem、tau_syn > 0 且 dt <= tau_mem、dt <= tau_syn（alpha/beta 须在 [0, 1] 内）',
+        SumPool2d: '不支持非零 padding（要求 padding == (0, 0)）',
+      },
+      diff: '由本机对齐适配接入（spyx.nn LIF/IF/LI/CuBaLIF，jax/haiku）：按欧拉折算离散（beta = 1 − dt/τ），r、v_leak、v_reset、单脉冲严格大于、硬复位均按 NIR 语义对齐（官方换算"权重乘 dt/tau_syn、忽略 r 与 v_leak"以及 Linear/Affine/Conv2d 后面不是 CubaLIF 时必崩的 UnboundLocalError 已由适配层替换）；只接单输入单输出线性链（分支/扇入/回边不支持）；不支持 Conv1d/AvgPool2d/Scale/Delay/Threshold/I/CubaLI',
     },
     source: 'https://neuroir.org/docs/examples/spyx/conversion/',
-    checkedAt: CHECKED_AT,
+    checkedAt: MATRIX_AT,
   },
   {
     name: 'hxtorch',
@@ -204,20 +226,20 @@ export const NIR_TARGETS = [
     measured: {
       version: '0.3.0',
       conditions: {
-        CubaLIF: '参数须全层均匀（官方只读每层 [0] 元素，非同质层会静默错结果）且 tau_mem/tau_syn 只允许 1 或 2（官方解析解 lax.switch 只有两支）',
+        CubaLIF: '参数须全层均匀（官方只读每层 [0] 元素，非同质层会静默错结果）、r == 1、w_in == 1，且 tau_mem/tau_syn 只允许 1 或 2（官方解析解 lax.switch 只有两支）',
       },
       diff: '事件驱动：时间连续、无固定步长，事件间用矩阵指数精确解；官方把 NIR 的 tau 乘 1e-3（毫秒数值读成秒），发放门槛由 ttfs 解析解决定；输入只认脉冲（data>0 折一个事件、幅度丢弃，每脉冲电荷=突触权重，NIR 的 w_in 被忽略）；权重朝向与 NIR 规范相反（官方按 (入,出) 索引，本机服务在深拷贝上把 Linear.weight 转置后再喂官方导入）；输出队列混有消费的输入回声，真发放按 internal&idx>=0&time<t_max 过滤；膜电位不可观测（无状态轨迹）；dt 只经输入时间戳/t_max/输出分 bin 进入',
     },
     source: 'https://neuroir.org/docs/examples/jaxsnn/nir-conversion/',
-    checkedAt: MEASURED_AT,
+    checkedAt: MATRIX_AT,
   },
   {
     name: 'spikingjelly',
     label: 'SpikingJelly',
-    // NIR 官方支持表未收录该框架：read 取官方 nir_exchange 映射表（2.1.0）并经本机
-    // 逐节点实测核对；映射不含的类型（LI、CubaLI、I、Scale、Delay、Threshold、
-    // SumPool2d、Identity 等）不在 read 里（本机服务对它们回退通用实现）
-    read: ['Affine', 'Linear', 'Conv1d', 'Conv2d', 'AvgPool2d', 'Flatten', 'LIF', 'IF', 'CubaLIF'],
+    // NIR 官方支持表未收录该框架：原生适配 9 类 + 非神经元节点（SumPool2d/Scale/
+    // Threshold/Delay）在服务端由通用 torch 实现执行（_torch_exec.py）；神经元仅
+    // 支持 LIF/IF/CubaLIF，不支持 LI/I/CubaLI
+    read: ['Affine', 'Linear', 'Conv1d', 'Conv2d', 'AvgPool2d', 'SumPool2d', 'Flatten', 'Scale', 'Threshold', 'Delay', 'LIF', 'IF', 'CubaLIF'],
     docsRead: null,
     write: null,
     measured: {
@@ -227,11 +249,11 @@ export const NIR_TARGETS = [
         IF: '要求 v_threshold 与 v_reset 全库均匀；r 与 dt 任意——对齐前实测的 r == 1/dt 约束已随语义对齐移除',
         CubaLIF: '要求 tau_syn 与 tau_mem >= dt，且各自与 v_threshold、v_reset 全库均匀；r、w_in、v_leak 任意——对齐前实测的 r==tau_mem/dt、w_in==tau_syn/dt、v_leak==0 约束已随语义对齐移除',
       },
-      diff: '按欧拉折算离散（每步 decay = 1 − dt/τ），与参考引擎的精确指数解有系统差（实测膜电位最大相对差约 2.5e-2、脉冲数相同）；对齐适配的参数约束不满足时该节点拒绝转换',
+      diff: '按欧拉折算离散（每步 decay = 1 − dt/τ），与参考引擎的精确指数解有系统差（实测膜电位最大相对差约 2.5e-2、脉冲数相同）；对齐适配的参数约束不满足时该节点拒绝转换；非神经元节点 SumPool2d/Scale/Threshold/Delay 在服务端由通用 torch 实现执行（神经元仅支持 LIF/IF/CubaLIF）',
     },
     source: null, // NIR 官方支持表未收录该框架
     notes: '官方入口 spikingjelly.activation_based.nir_exchange.import_from_nir（2.x 起从 nir 子包改为 nir_exchange，需可选依赖 spikingjelly[nir]）；支持节点按本机逐节点实测填写',
-    checkedAt: MEASURED_AT,
+    checkedAt: MATRIX_AT,
   },
   {
     name: 'brian2',

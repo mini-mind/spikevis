@@ -1,11 +1,14 @@
 /**
  * 用户标注事件状态 + 自含快照撤销栈（EDF 线；模式对齐 src/core/nwb/labelStore.js）。
  *
- * 事件数据结构 { onsetS, label, durationS? }：不绑通道，挂在全局时间轴上（EEG 没有
- * 逐通道打标语义）；label ∈ EVENT_LABELS（artifact / spike / mark）。
- * durationS（可选字段）：事件时长（秒）；点事件不携带该字段（读侧以
- * `durationS != null` 判点事件）——波形区拖选打标创建的是带时长事件，1/2/3 快捷键
- * 插入的仍是点事件，老快照（无该字段）读回同样按点事件处理。
+ * 事件数据结构 { onsetS, label, durationS?, onsetExact?, durationExact? }：
+ * 不绑通道，挂在全局时间轴上（EEG 没有逐通道打标语义）。
+ * 快捷键/拖选打标生成的事件 label ∈ EVENT_LABELS（artifact / spike / mark）；
+ * 经 importEvents 导入的外部/TSV 事件允许任意不含制表符与换行的字符串标签，且保留
+ * onsetExact / durationExact（十进制定点精确值）与超出记录时长的事件，便于往返无损。
+ * durationS（可选字段）：事件时长（秒）；点事件不携带该字段或为 0（读侧以
+ * `durationS != null && durationS > 0` 判带时长事件）——波形区拖选打标创建的是带时长事件，
+ * 1/2/3 快捷键插入的仍是点事件，老快照（无该字段）读回同样按点事件处理。
  *
  * 行为对齐 labelStore / nir history 的快照栈（不可变快照 + 历史标注 + 上限 200 +
  * 超限丢最旧），但**自含实现、不 import src/core 其他域**——src/core/edf/ 整目录
@@ -17,6 +20,8 @@
  * 双语随语言切换即时重建；本模块不做翻译）。时间点用秒（浮点），与 EdfSession
  * 的 onsetS 同一口径。
  */
+
+import { mergeEvents, replaceEvents, exactOnsetOf, exactDurationOf } from './eventsIo.js';
 
 /** 合法标签值（artifact=伪迹 / spike=棘波 / mark=标记；显示名在 UI 层 i18n） */
 export const EVENT_LABELS = Object.freeze(['artifact', 'spike', 'mark']);
@@ -129,8 +134,40 @@ export function createEventStore(initialEvents = [], opts = {}) {
       const removed = current[bestIdx];
       const next = current.slice();
       next.splice(bestIdx, 1);
-      commit(deepFreezeEvents(next), { code: REMOVE_CODES[removed.label], params: {} });
+      const historyLabel = REMOVE_CODES[removed.label]
+        ? { code: REMOVE_CODES[removed.label], params: {} }
+        : { code: 'eeg.act.removeCustom', params: { label: removed.label } };
+      commit(deepFreezeEvents(next), historyLabel);
       return removed;
+    },
+    /**
+     * 导入外部/TSV 事件（支持合并或替换，均纳入撤销栈）：
+     *  - mode = 'merge'：保留全部已有事件，按精确 onset/duration/label 去重后并入新事件；
+     *    若无新增（全部重复）则不产生空历史条目。
+     *  - mode = 'replace'：清空已有事件，替换为导入事件（按 onset 升序稳定排序）。
+     * 导入路径允许任意不含制表符/换行的字符串标签，且保留 onset 超出 maxOnsetS 的事件。
+     * 返回 { events, addedCount, skippedCount }。
+     */
+    importEvents(incomingEvents, importOpts = {}) {
+      const { mode = 'merge' } = importOpts;
+      if (mode !== 'merge' && mode !== 'replace') {
+        throw new Error(`不支持的导入模式：${String(mode)}`);
+      }
+      if (!Array.isArray(incomingEvents)) {
+        throw new Error('导入事件必须是数组');
+      }
+      const normalized = incomingEvents.map(normalizeImportedEvent);
+      if (mode === 'merge') {
+        const { events: next, addedCount, skippedCount } = mergeEvents(current, normalized);
+        if (addedCount === 0) {
+          return { events: current, addedCount: 0, skippedCount };
+        }
+        commit(deepFreezeEvents(next), { code: 'eeg.act.importMerge', params: { n: addedCount } });
+        return { events: current, addedCount, skippedCount };
+      }
+      const next = replaceEvents(normalized);
+      commit(deepFreezeEvents(next), { code: 'eeg.act.importReplace', params: { n: next.length } });
+      return { events: current, addedCount: next.length, skippedCount: 0 };
     },
     /** 事件总数 */
     count() {
@@ -229,6 +266,47 @@ function normalizeAndSort(events, maxOnsetS) {
 
 /** 冻结事件数组与每个事件对象（对齐 labelStore 的"外部改不动历史"纪律） */
 function deepFreezeEvents(events) {
-  for (const ev of events) Object.freeze(ev);
+  for (const ev of events) {
+    Object.freeze(ev);
+    if (ev.onsetExact) Object.freeze(ev.onsetExact);
+    if (ev.durationExact) Object.freeze(ev.durationExact);
+  }
   return Object.freeze(events);
+}
+
+/** 归一导入事件：允许自由字符串标签与超出记录时长的 onset，保留精确十进制表示 */
+function normalizeImportedEvent(ev) {
+  if (!ev || typeof ev !== 'object') {
+    throw new Error(`导入事件必须是对象，实际 ${String(ev)}`);
+  }
+  const onsetExact = exactOnsetOf(ev);
+  if (!onsetExact || onsetExact.numerator < 0n) {
+    throw new RangeError(`导入事件时间非法：${String(ev.onsetS)}`);
+  }
+  const durationExact = exactDurationOf(ev);
+  if (!durationExact || durationExact.numerator < 0n) {
+    throw new RangeError(`导入事件时长非法：${String(ev.durationS)}`);
+  }
+  if (ev.label !== null && ev.label !== undefined && typeof ev.label !== 'string') {
+    throw new Error(`导入事件标签必须是字符串，实际 ${String(ev.label)}`);
+  }
+  const label = ev.label === null || ev.label === undefined ? '' : ev.label;
+  if (/[\t\r\n]/.test(label)) {
+    throw new Error('导入事件标签不能包含制表符或换行符');
+  }
+  return Object.freeze({
+    onsetS: onsetExact.seconds,
+    label,
+    durationS: durationExact.seconds,
+    onsetExact: Object.freeze({
+      numerator: onsetExact.numerator,
+      denominator: onsetExact.denominator,
+      seconds: onsetExact.seconds,
+    }),
+    durationExact: Object.freeze({
+      numerator: durationExact.numerator,
+      denominator: durationExact.denominator,
+      seconds: durationExact.seconds,
+    }),
+  });
 }

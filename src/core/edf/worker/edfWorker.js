@@ -12,6 +12,7 @@
 import { ERROR_CODES } from '../errors.js';
 import { createBlobSource } from '../bytesSource.js';
 import { openEdfSource, ensureRecordStarts, readSignalWindow, scanAnnotations, signalSampleRate } from '../reader.js';
+import { readFilteredSignalWindow } from '../filter.js';
 import { OPS, normalizeError, isRequest, EdfWorkerError } from './protocol.js';
 
 /** 当前打开的文件状态（同一时刻只挂一个文件） */
@@ -80,11 +81,23 @@ const handlers = {
     return {};
   },
 
-  /** { startS, durationS } -> 窗口；每信号 data buffer transferable 回传 */
+  /** { startS, durationS, filter? } -> 窗口；滤波关闭走原路径，开启时在 worker 内带上下文缓冲零相位滤波 */
   [OPS.READ_WINDOW]: async (payload) => {
     if (!state.doc) throw new EdfWorkerError(ERROR_CODES.BAD_INPUT, '尚未打开文件');
     await ensureRecordStarts(state.source, state.doc, state.cache);
-    return readSignalWindow(state.source, state.doc, state.cache.recordStartsS, payload.startS, payload.durationS);
+    if (!payload.filter) {
+      return readSignalWindow(state.source, state.doc, state.cache.recordStartsS, payload.startS, payload.durationS);
+    }
+    if (!state.cache.filterKernels) state.cache.filterKernels = new Map();
+    return readFilteredSignalWindow(
+      state.source,
+      state.doc,
+      state.cache.recordStartsS,
+      payload.startS,
+      payload.durationS,
+      payload.filter,
+      state.cache.filterKernels,
+    );
   },
 
   /** 全量注释（worker 内缓存一次；同时确定 EDF+D 时间轴） */

@@ -16,6 +16,7 @@
 import { ERROR_CODES, EdfError, deepFreeze } from './errors.js';
 import { isBytesSource } from './bytesSource.js';
 import { openEdfSource, ensureRecordStarts, readSignalWindow, scanAnnotations, signalSampleRate } from './reader.js';
+import { readFilteredSignalWindow } from './filter.js';
 import { EdfWorkerClient } from './worker/client.js';
 import { OPS, EdfWorkerError, toOpenErrorCode } from './worker/protocol.js';
 
@@ -137,12 +138,13 @@ export class EdfSession {
   /**
    * 按时间窗读信号：[startS, startS + durationS) 与之相交的记录，每信号缩放后的
    * Float32Array（注释通道跳过）。EDF+D 文件首窗前会先惰性扫一次注释通道拿时间轴。
+   * filter 可选：未传或关闭时直走未滤波原路径；启用时按核半长扩展读上下文并做零相位滤波。
    * 返回 { startS, endS, recordIndices, recordStartsS, signals }。
    */
-  async readWindow(startS, durationS) {
+  async readWindow(startS, durationS, filter = null) {
     this._ensureOpen();
     if (this._client) {
-      const res = await this._client.readWindow(startS, durationS);
+      const res = await this._client.readWindow(startS, durationS, filter);
       return {
         startS: res.startS,
         endS: res.endS,
@@ -152,7 +154,19 @@ export class EdfSession {
       };
     }
     await ensureRecordStarts(this._source, this._doc, this._cache);
-    return readSignalWindow(this._source, this._doc, this._cache.recordStartsS, startS, durationS);
+    if (!filter) {
+      return readSignalWindow(this._source, this._doc, this._cache.recordStartsS, startS, durationS);
+    }
+    if (!this._cache.filterKernels) this._cache.filterKernels = new Map();
+    return readFilteredSignalWindow(
+      this._source,
+      this._doc,
+      this._cache.recordStartsS,
+      startS,
+      durationS,
+      filter,
+      this._cache.filterKernels,
+    );
   }
 
   /**

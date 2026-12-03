@@ -51,6 +51,14 @@
         <span v-if="rateRange" class="ev-status-rate">{{ t('eeg.statusRate', { lo: rateRange.lo, hi: rateRange.hi }) }}</span>
         <span class="ev-status-window">{{ t('eeg.statusWindow', { a: fmtS(winStartS), b: fmtS(winEndS) }) }}</span>
         <span v-if="decimStride > 1" class="ev-status-decim">{{ t('eeg.decimHint', { n: fmtInt(windowPoints) }) }}</span>
+        <span
+          v-if="filterActive"
+          class="ev-status-filtered"
+          data-testid="eeg-filter-badge"
+          :title="t('eeg.filterDisplayOnly')"
+        >
+          {{ filterBadgeText }}
+        </span>
       </div>
 
       <div class="ev-controls">
@@ -64,6 +72,67 @@
         <el-checkbox v-model="polarityFlip" size="small">{{ t('eeg.polarity') }}</el-checkbox>
         <el-button size="small" @click="pagePrev">{{ t('eeg.pagePrev') }}</el-button>
         <el-button size="small" @click="pageNext">{{ t('eeg.pageNext') }}</el-button>
+        <span class="ev-ctrl-sep" aria-hidden="true" />
+        <span class="ev-ctrl-label">{{ t('eeg.filterBandpass') }}</span>
+        <el-input-number
+          v-model="filterLowHz"
+          :min="0"
+          :max="500"
+          :step="0.5"
+          :precision="1"
+          :controls="false"
+          :value-on-clear="null"
+          size="small"
+          class="ev-ctrl-hz"
+          data-testid="eeg-filter-low"
+          :placeholder="t('eeg.filterLowPlaceholder')"
+          :aria-label="t('eeg.filterLow')"
+        />
+        <span class="ev-ctrl-dash">–</span>
+        <el-input-number
+          v-model="filterHighHz"
+          :min="0"
+          :max="2000"
+          :step="1"
+          :precision="1"
+          :controls="false"
+          :value-on-clear="null"
+          size="small"
+          class="ev-ctrl-hz"
+          data-testid="eeg-filter-high"
+          :placeholder="t('eeg.filterHighPlaceholder')"
+          :aria-label="t('eeg.filterHigh')"
+        />
+        <span class="ev-ctrl-unit">Hz</span>
+        <span class="ev-ctrl-label">{{ t('eeg.filterNotch') }}</span>
+        <el-select
+          v-model="filterNotchHz"
+          size="small"
+          class="ev-ctrl-notch"
+          data-testid="eeg-filter-notch"
+          :aria-label="t('eeg.filterNotch')"
+        >
+          <el-option :label="t('eeg.filterNotchOff')" :value="0" />
+          <el-option label="50 Hz" :value="50" />
+          <el-option label="60 Hz" :value="60" />
+        </el-select>
+        <el-button
+          size="small"
+          :type="filterActive ? 'primary' : 'default'"
+          data-testid="eeg-filter-apply"
+          :title="t('eeg.filterDisplayOnly')"
+          @click="applyFilter"
+        >
+          {{ t('eeg.filterApply') }}
+        </el-button>
+        <el-button
+          size="small"
+          :disabled="!filterActive"
+          data-testid="eeg-filter-off"
+          @click="disableFilter"
+        >
+          {{ t('eeg.filterOff') }}
+        </el-button>
       </div>
 
       <div class="ev-columns">
@@ -79,6 +148,7 @@
           :events="events"
           :annotations="annotations"
           :cursor-s="cursorS"
+          :filter="appliedFilter"
           @navigate="onNavigate"
           @cursor="onCursor"
           @window-error="onWindowError"
@@ -90,10 +160,20 @@
           :events="events"
           :annotations="annotations"
           :cursor-s="cursorS"
+          :duration-s="durationS"
           @jump="jumpTo"
           @export="exportEvents"
+          @import="openEventsImportBrowser"
         />
       </div>
+      <input
+        ref="eventsImportInput"
+        data-testid="eeg-events-import-input"
+        type="file"
+        accept=".tsv,.txt,text/tab-separated-values,text/plain"
+        style="display: none"
+        @change="onEventsImportSelect"
+      />
     </div>
   </div>
 </template>
@@ -129,7 +209,20 @@
  */
 import { ref, shallowRef, computed, nextTick, onActivated, onBeforeUnmount } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { EdfSession, LIMITS, createEventStore, DEFAULT_REMOVE_TOLERANCE_S } from '../../core/edf/index.js';
+import {
+  EdfSession,
+  LIMITS,
+  createEventStore,
+  DEFAULT_REMOVE_TOLERANCE_S,
+  FILTER_DEFAULTS,
+  validateFilterConfig,
+  designEegFilter,
+  serializeEventsTsv,
+  parseEventsTsv,
+  countOutOfRangeEvents,
+  EventsParseError,
+  EVENTS_PARSE_ERROR_CODES,
+} from '../../core/edf/index.js';
 import { t, tLabel } from '../../i18n/index.js';
 import WaveView from './WaveView.vue';
 import EventPanel from './EventPanel.vue';
@@ -155,6 +248,7 @@ export default {
   emits: ['label-state', 'request-open'],
   setup(props, { emit }) {
     const fileInput = ref(null);
+    const eventsImportInput = ref(null);
     const waveViewRef = ref(null);
     // 会话对象不进深层响应式（Float32Array 进 reactive 代理会显著变慢）
     const sessionRaw = shallowRef(null);
@@ -172,10 +266,16 @@ export default {
     // 抽稀提示（WaveView 上报的显示口径）
     const decimStride = ref(1);
     const windowPoints = ref(0);
+    // 波形显示滤波（默认关闭；输入栏预填常用 EEG 参数，点"应用滤波"才生效）
+    const filterLowHz = ref(FILTER_DEFAULTS.lowHz);
+    const filterHighHz = ref(FILTER_DEFAULTS.highHz);
+    const filterNotchHz = ref(FILTER_DEFAULTS.notchHz);
+    const appliedFilter = shallowRef(null);
 
     const loading = ref(false);
     const dragover = ref(false);
     const exporting = ref(false); // 导出防重入
+    const importing = ref(false); // 事件导入防重入
 
     let session = null; // 与 sessionRaw 同对象；close 时置 null
     let eventStore = null; // 会话的标注事件仓库
@@ -211,6 +311,63 @@ export default {
       const f = (x) => (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10);
       return { lo: f(lo), hi: f(hi) };
     });
+
+    /** 频率显示（去掉无意义的 .0） */
+    const fmtHz = (v) => String(Math.round(Number(v) * 10) / 10);
+    const filterActive = computed(() => !!(appliedFilter.value && appliedFilter.value.enabled));
+    const filterBadgeText = computed(() => {
+      const f = appliedFilter.value;
+      if (!f || !f.enabled) return '';
+      const parts = [];
+      if (f.lowHz && f.highHz) {
+        parts.push(t('eeg.filterDescBand', { lo: fmtHz(f.lowHz), hi: fmtHz(f.highHz) }));
+      } else if (f.lowHz) {
+        parts.push(t('eeg.filterDescHighpass', { lo: fmtHz(f.lowHz) }));
+      } else if (f.highHz) {
+        parts.push(t('eeg.filterDescLowpass', { hi: fmtHz(f.highHz) }));
+      }
+      if (f.notchHz) {
+        parts.push(t('eeg.filterDescNotch', { hz: fmtHz(f.notchHz) }));
+      }
+      return t('eeg.filterActiveBadge', { desc: parts.join(' · ') });
+    });
+
+    /** 应用显示滤波（仅改变查看波形，不改动原始数据与导出的标注 TSV） */
+    const applyFilter = () => {
+      const low = Number(filterLowHz.value);
+      const high = Number(filterHighHz.value);
+      const notch = Number(filterNotchHz.value);
+      const candidate = {
+        enabled: true,
+        lowHz: Number.isFinite(low) && low > 0 ? low : null,
+        highHz: Number.isFinite(high) && high > 0 ? high : null,
+        notchHz: Number.isFinite(notch) && notch > 0 ? notch : null,
+      };
+      const check = validateFilterConfig(candidate);
+      if (!check.valid) {
+        if (check.code === 'empty') {
+          ElMessage.info(t('eeg.filterEmpty'));
+        } else {
+          ElMessage.error(t('eeg.filterBadRange'));
+        }
+        return;
+      }
+      const rates = signals.value.map((s) => s.sampleRate).filter((r) => Number.isFinite(r) && r > 0);
+      if (rates.length > 0) {
+        const anyEffective = rates.some((r) => designEegFilter(r, candidate).active);
+        if (!anyEffective) {
+          const maxNyquist = Math.max(...rates) / 2;
+          ElMessage.error(t('eeg.filterAboveNyquist', { nyquist: fmtHz(maxNyquist) }));
+          return;
+        }
+      }
+      appliedFilter.value = Object.freeze(candidate);
+    };
+
+    /** 关闭显示滤波，恢复未滤波原始波形 */
+    const disableFilter = () => {
+      appliedFilter.value = null;
+    };
 
     // ---- 标注事件状态（镜像 + 菜单状态上报）----
 
@@ -291,6 +448,7 @@ export default {
         windowS.value = w;
         winStartS.value = 0;
         cursorS.value = 0;
+        appliedFilter.value = null; // 新开文件默认关闭滤波，先看原始波形
         // 标注事件仓库随新会话建（换文件 = 事件与历史一并清空；上界 = 文件时长）
         if (unsubEvents) unsubEvents();
         eventStore = createEventStore([], { maxOnsetS: meta.durationS });
@@ -328,6 +486,7 @@ export default {
       }
       eventStore = null;
       events.value = [];
+      appliedFilter.value = null;
       emitLabelState();
       if (session) {
         const s = session;
@@ -503,13 +662,8 @@ export default {
       }
       exporting.value = true;
       try {
-        // 表头 + 三列数据；onsetS/durationS 定点 6 位小数去掉浮点噪声
-        const rows = [['onset_s', 'duration_s', 'label']];
-        for (const ev of list) {
-          const dur = ev.durationS != null ? String(Number(ev.durationS.toFixed(6))) : '';
-          rows.push([String(Number(ev.onsetS.toFixed(6))), dur, ev.label]);
-        }
-        const tsv = rows.map((r) => r.join('\t')).join('\n');
+        // 复用 core/edf/eventsIo.js 序列化（精确十进制写出，保障导出 -> 导入无损往返）
+        const tsv = serializeEventsTsv([...list]);
         const baseName = fileName.value.replace(/\.[^.]*$/, '');
         const tsvName = `${baseName}_events.tsv`;
         const link = document.createElement('a');
@@ -523,6 +677,122 @@ export default {
         ElMessage.error(t('eeg.exportFailed'));
       } finally {
         exporting.value = false;
+      }
+    };
+
+    // ---- 事件 TSV 导入（支持本工具导出格式与 BIDS events.tsv；合并 / 替换确认）----
+
+    /** 单个事件 TSV 文件体积上限（20 MB，纯文本足以容纳数十万条事件，防异常大文件卡死主线程） */
+    const MAX_EVENTS_FILE_BYTES = 20 * 1024 * 1024;
+
+    /** EventsParseError.code -> i18n 文案映射表（显式映射，未命中回退通用读取失败） */
+    const IMPORT_ERROR_KEYS = {
+      [EVENTS_PARSE_ERROR_CODES.EMPTY_INPUT]: 'eeg.importErrEmpty',
+      [EVENTS_PARSE_ERROR_CODES.MISSING_ONSET_COLUMN]: 'eeg.importErrMissingOnset',
+      [EVENTS_PARSE_ERROR_CODES.INVALID_ONSET]: 'eeg.importErrInvalidOnset',
+      [EVENTS_PARSE_ERROR_CODES.NEGATIVE_ONSET]: 'eeg.importErrNegativeOnset',
+      [EVENTS_PARSE_ERROR_CODES.INVALID_DURATION]: 'eeg.importErrInvalidDuration',
+      [EVENTS_PARSE_ERROR_CODES.NEGATIVE_DURATION]: 'eeg.importErrNegativeDuration',
+    };
+
+    const formatImportError = (err) => {
+      if (err instanceof EventsParseError) {
+        const key = IMPORT_ERROR_KEYS[err.code];
+        if (key) {
+          return t(key, { line: err.line, value: err.value ?? '' });
+        }
+      }
+      return t('eeg.importErrRead');
+    };
+
+    const openEventsImportBrowser = () => {
+      if (!eventStore || importing.value) return;
+      if (eventsImportInput.value) eventsImportInput.value.click();
+    };
+
+    /** 选中 TSV 文件后解析并按当前状态执行合并或替换（替换前二次确认） */
+    const onEventsImportSelect = async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = ''; // 允许重复选同一文件
+      if (!file || !eventStore || importing.value) return;
+      if (file.size > MAX_EVENTS_FILE_BYTES) {
+        ElMessage.error(t('eeg.importErrTooLarge'));
+        return;
+      }
+      importing.value = true;
+      try {
+        const text = await file.text();
+        let parsed;
+        try {
+          parsed = parseEventsTsv(text, { durationS: durationS.value });
+        } catch (err) {
+          ElMessage.error(formatImportError(err));
+          return;
+        }
+        const incoming = parsed.events;
+        const currentCount = eventStore.count();
+        const oorCount = countOutOfRangeEvents([...incoming], durationS.value);
+
+        let mode = 'replace';
+        if (currentCount > 0) {
+          const bodyKey = oorCount > 0 ? 'eeg.importModeBodyOor' : 'eeg.importModeBody';
+          const choice = await ElMessageBox.confirm(
+            t(bodyKey, { incoming: incoming.length, current: currentCount, oor: oorCount }),
+            t('eeg.importModeTitle'),
+            {
+              confirmButtonText: t('eeg.importActionMerge'),
+              cancelButtonText: t('eeg.importActionReplace'),
+              distinguishCancelAndClose: true,
+              type: 'info',
+            },
+          )
+            .then(() => 'merge')
+            .catch((action) => (action === 'cancel' ? 'replace' : null));
+          if (!choice) return;
+          if (choice === 'replace') {
+            // 替换会清空当前全部标注：先弹警告二次确认，避免误点丢失工作
+            const confirmed = await ElMessageBox.confirm(
+              t('eeg.importReplaceConfirmBody', { current: currentCount, incoming: incoming.length }),
+              t('eeg.importReplaceConfirmTitle'),
+              {
+                confirmButtonText: t('eeg.importReplaceConfirmProceed'),
+                cancelButtonText: t('common.cancel'),
+                type: 'warning',
+              },
+            )
+              .then(() => true)
+              .catch(() => false);
+            if (!confirmed) return;
+          }
+          mode = choice;
+        } else if (incoming.length === 0) {
+          ElMessage.info(t('eeg.importEmptyFile'));
+          return;
+        }
+
+        const tMark = performance.now();
+        const res = eventStore.importEvents([...incoming], { mode });
+        afterSyncPainted(tMark, 'eventMs');
+
+        if (mode === 'merge') {
+          if (res.addedCount === 0) {
+            ElMessage.info(t('eeg.importNoNew', { skipped: res.skippedCount }));
+          } else if (res.skippedCount > 0) {
+            ElMessage.success(t('eeg.importMergedWithDup', { added: res.addedCount, skipped: res.skippedCount }));
+          } else {
+            ElMessage.success(t('eeg.importMerged', { added: res.addedCount }));
+          }
+        } else {
+          ElMessage.success(t('eeg.importReplaced', { n: res.addedCount }));
+        }
+        if (oorCount > 0) {
+          ElMessage.warning(t('eeg.importOutOfRange', { n: oorCount }));
+        }
+      } catch (e) {
+        console.error('[eeg-view] 导入事件失败:', e);
+        ElMessage.error(t('eeg.importErrRead'));
+      } finally {
+        importing.value = false;
       }
     };
 
@@ -552,6 +822,7 @@ export default {
       t,
       sessionRaw,
       fileInput,
+      eventsImportInput,
       waveViewRef,
       fileName,
       signals,
@@ -566,6 +837,14 @@ export default {
       cursorS,
       decimStride,
       windowPoints,
+      filterLowHz,
+      filterHighHz,
+      filterNotchHz,
+      appliedFilter,
+      filterActive,
+      filterBadgeText,
+      applyFilter,
+      disableFilter,
       loading,
       dragover,
       WINDOW_PRESETS,
@@ -595,6 +874,8 @@ export default {
       windowWiden,
       jumpTo,
       exportEvents,
+      openEventsImportBrowser,
+      onEventsImportSelect,
     };
   },
 };
@@ -787,16 +1068,49 @@ export default {
   font-size: 13px;
 }
 
-/* 控件行：窗口宽 / 灵敏度 / 极性 / 翻屏 */
+/* 滤波开启徽标：高亮且一眼可见，提醒当前仅为显示滤波 */
+.ev-status-filtered {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sv-primary-hover);
+  background: rgba(11, 140, 233, 0.14);
+  border: 1px solid var(--sv-primary);
+  border-radius: 999px;
+}
+
+/* 控件行：窗口宽 / 灵敏度 / 极性 / 翻屏 / 显示滤波 */
 .ev-controls {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 16px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 14px;
   background: var(--sv-bg-panel);
   border-bottom: 1px solid var(--sv-border);
   font-size: 13px;
+}
+
+.ev-ctrl-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--sv-border-strong);
+  margin: 0 2px;
+}
+
+.ev-ctrl-hz {
+  width: 56px;
+}
+
+.ev-ctrl-dash {
+  color: var(--sv-text-secondary);
+}
+
+.ev-ctrl-notch {
+  width: 78px;
 }
 
 .ev-ctrl-label {
@@ -804,16 +1118,16 @@ export default {
 }
 
 .ev-ctrl-window {
-  width: 110px;
+  width: 78px;
 }
 
 .ev-ctrl-sens {
-  width: 120px;
+  width: 104px;
 }
 
 .ev-ctrl-unit {
   color: var(--sv-text-secondary);
-  margin-right: 10px;
+  margin-right: 4px;
 }
 
 .ev-columns {
